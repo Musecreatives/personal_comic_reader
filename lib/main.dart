@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app/brand_seal.dart';
 import 'app/chapter_notification_scheduler.dart';
 import 'app/connectivity_banner.dart';
+import 'app/download_keep_alive.dart';
 import 'app/design_tokens.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
@@ -206,8 +207,7 @@ Future<void> _start() async {
   final watchFolderStore = WatchFolderStore();
   await watchFolderStore.init();
 
-  final chapterWatchStore = ChapterWatchStore();
-  await chapterWatchStore.init();
+  final chapterWatchStore = ChapterWatchStore(supportDir?.path ?? '');
   await setUpChapterNotifications();
 
   final authStore = AuthStore();
@@ -294,6 +294,7 @@ Future<void> _start() async {
   // just mean this device stays on what it already has locally until
   // the next successful sync (e.g. next app launch).
   if (syncToken != null) unawaited(startSync(container));
+  keepDownloadsAlive(downloadManager);
   unawaited(resumeDownloads(container));
   unawaited(watchFolderService.start());
 

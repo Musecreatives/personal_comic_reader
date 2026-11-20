@@ -1,17 +1,63 @@
-import 'package:hive_flutter/hive_flutter.dart';
+import 'dart:convert';
+import 'dart:io';
 
-/// Tracks the last-known chapter count per series (keyed `<serverId>|<seriesId>`)
-/// so [ChapterNotificationScheduler] can tell "gained a chapter since last
-/// check" from "first time seeing this series".
+import '../backend/reader_backend.dart';
+
+/// What the new-chapter check keeps between runs: the last-known chapter
+/// count per series (keyed `<serverId>|<seriesId>`) and a copy of the
+/// server list. Plain JSON files rather than Hive, because the check also
+/// runs in a background isolate (workmanager) and two isolates writing one
+/// Hive box can corrupt it. Every call reads or writes the file afresh.
 class ChapterWatchStore {
-  static const _boxName = 'chapter_watch';
-  late final Box<int> _box;
+  /// The app's support folder. Files are only touched on use, so the web
+  /// build (which never runs the check) can pass an empty path.
+  final String dirPath;
+  ChapterWatchStore(this.dirPath);
 
-  Future<void> init() async {
-    _box = await Hive.openBox<int>(_boxName);
+  File get _counts => File('$dirPath${Platform.pathSeparator}chapter_watch.json');
+  File get _servers =>
+      File('$dirPath${Platform.pathSeparator}chapter_watch_servers.json');
+
+  Future<Map<String, int>> loadCounts() async {
+    final json = await _read(_counts);
+    if (json is! Map) return {};
+    return {
+      for (final e in json.entries)
+        if (e.value is num) e.key as String: (e.value as num).toInt(),
+    };
   }
 
-  int? lastKnownCount(String key) => _box.get(key);
+  Future<void> saveCounts(Map<String, int> counts) => _write(_counts, counts);
 
-  Future<void> setCount(String key, int count) => _box.put(key, count);
+  /// The servers the background check can reach (the app's server list
+  /// lives in Hive, which the background isolate must not open).
+  Future<List<ServerConfig>> loadServers() async {
+    final json = await _read(_servers);
+    if (json is! List) return [];
+    final out = <ServerConfig>[];
+    for (final s in json) {
+      try {
+        out.add(ServerConfig.fromJson((s as Map).cast<String, dynamic>()));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<void> saveServers(List<ServerConfig> servers) =>
+      _write(_servers, [for (final s in servers) s.toJson()]);
+
+  static Future<Object?> _read(File f) async {
+    try {
+      return jsonDecode(await f.readAsString());
+    } catch (_) {
+      return null; // Missing or half-written: start over.
+    }
+  }
+
+  /// Through a temp file and a rename, so a reader never sees half a file.
+  static Future<void> _write(File f, Object json) async {
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(jsonEncode(json), flush: true);
+    await tmp.rename(f.path);
+  }
 }

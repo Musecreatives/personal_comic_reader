@@ -42,6 +42,9 @@ class DownloadManager {
   /// Fires on every queue/progress change - UI providers watch this.
   Stream<void> get changes => _changes.stream;
 
+  /// Whether a chapter is downloading right now.
+  bool get isBusy => _activeCount > 0;
+
   void _notify() {
     if (!_changes.isClosed) _changes.add(null);
   }
@@ -220,6 +223,8 @@ class DownloadManager {
         _running.remove(bookId);
         _activeCount--;
         _pump();
+        // After the count drops, so listeners of [isBusy] see the end.
+        _notify();
       }));
     }
   }
