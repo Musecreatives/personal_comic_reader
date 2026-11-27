@@ -22,6 +22,7 @@ class SeriesActionsSheet {
     Future<void> Function()? onManageSources,
     VoidCallback? onSearchTitle,
     Future<void> Function()? onRefreshCover,
+    Future<void> Function()? onChangeCategories,
   }) {
     return showAppSheet<void>(
       context: context,
@@ -79,6 +80,16 @@ class SeriesActionsSheet {
                   style: AppText.heading(size: 18),
                 ),
               ),
+              if (onChangeCategories != null)
+                _Action(
+                  icon: Icons.label_outline_rounded,
+                  title: 'Change categories',
+                  hint: 'Which library shelves this title sits on',
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    await onChangeCategories();
+                  },
+                ),
               if (onRefreshCover != null)
                 _Action(
                   icon: Icons.image_search_outlined,

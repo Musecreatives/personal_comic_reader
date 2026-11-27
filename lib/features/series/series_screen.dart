@@ -27,6 +27,7 @@ import 'refresh_cover_sheet.dart';
 import '../../core/metadata/cover_candidates.dart';
 import '../search/cross_server_search_screen.dart' show searchLocation;
 import 'series_actions_sheet.dart';
+import '../search/category_picker.dart' show changeCategories;
 import '../../core/collections/collection.dart';
 import '../collections/collections_screen.dart' show createCollection;
 import '../shared/ink_chip.dart';
@@ -416,6 +417,13 @@ class _SeriesDetailState extends ConsumerState<_SeriesDetail> {
       title: series.title,
       downloadedCount: downloadedCount,
       canRemoveFromLibrary: backend is SuwayomiBackend,
+      onChangeCategories: backend is SuwayomiBackend
+          ? () async {
+              if (await changeCategories(context, backend, widget.seriesId, series.title)) {
+                ref.read(libraryRevisionProvider.notifier).state++;
+              }
+            }
+          : null,
       onStopReading: () async {
         await ref
             .read(stoppedSeriesStoreProvider)
@@ -1174,20 +1182,68 @@ class _SeriesHeader extends StatelessWidget {
         if (series.summary != null && series.summary!.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-            child: Text(
-              series.summary!,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.body(
-                size: 13,
-                color: AppColors.text60,
-                weight: FontWeight.w400,
-              ),
-            ),
+            child: _Summary(series.summary!),
           ),
         const SizedBox(height: 8),
       ],
     );
+  }
+}
+
+/// The summary, four lines until "Read more" opens the rest. The toggle
+/// only shows when the text actually runs past four lines.
+class _Summary extends StatefulWidget {
+  final String text;
+  const _Summary(this.text);
+
+  @override
+  State<_Summary> createState() => _SummaryState();
+}
+
+class _SummaryState extends State<_Summary> {
+  static const _lines = 4;
+  var _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AppText.body(size: 13, color: AppColors.text60, weight: FontWeight.w400);
+    return LayoutBuilder(builder: (context, box) {
+      final long = (TextPainter(
+        text: TextSpan(text: widget.text, style: style),
+        maxLines: _lines,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: box.maxWidth))
+          .didExceedMaxLines;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: Text(
+              widget.text,
+              maxLines: _open ? null : _lines,
+              overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+          if (long)
+            TextButton(
+              onPressed: () => setState(() => _open = !_open),
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.padded,
+                foregroundColor: AppColors.accentLink,
+              ),
+              child: Text(_open ? 'Show less' : 'Read more',
+                  style: AppText.body(size: 13, weight: FontWeight.w600, color: AppColors.accentLink)),
+            ),
+        ],
+      );
+    });
   }
 }
 

@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -308,6 +309,21 @@ class _ExtensionsTabState extends State<_ExtensionsTab> {
     }
   }
 
+  static const _apkKey = '#apk';
+
+  Future<void> _installApk() async {
+    final file = (await FilePicker.pickFiles(type: FileType.any)).singleOrNull;
+    if (file == null) return;
+    final bytes = await file.readAsBytes();
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      setState(() => _notice = _Notice('${file.name} is not an .apk file.', error: true));
+      return;
+    }
+    await _run(_apkKey,
+        () => widget.client.installExtensionFile(bytes, filename: file.name),
+        'Installed ${file.name}.');
+  }
+
   Future<void> _updateAll(List<ExtensionInfo> updates) async {
     setState(() {
       _updatingAll = true;
@@ -511,6 +527,15 @@ class _ExtensionsTabState extends State<_ExtensionsTab> {
               if (matching.length > found.length)
                 _Hint('Showing ${found.length} of ${matching.length}. '
                     'Type more to narrow it down.'),
+              const SectionLabel('NOT IN A REPO'),
+              InkButton(
+                icon: Icons.upload_file_outlined,
+                label: 'Install from an .apk file',
+                height: 44,
+                onTap: _busy.contains(_apkKey) ? null : _installApk,
+              ),
+              const _Hint('A Tachiyomi/Mihon extension you downloaded yourself. '
+                  'Only install files you trust: an extension runs on your server.'),
             ],
           ),
         );

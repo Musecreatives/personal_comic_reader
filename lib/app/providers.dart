@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -11,6 +14,7 @@ import '../core/appearance/appearance_settings.dart';
 import '../core/appearance/appearance_store.dart';
 import '../core/backend/reader_backend.dart';
 import '../core/collections/collections_store.dart';
+import '../core/downloads/ios_page_handoff.dart';
 import '../core/comicvine/comicvine_key_store.dart';
 import '../core/sync/connections_sync.dart';
 import '../core/history/history_entry.dart';
@@ -525,10 +529,15 @@ Future<void> signOut(ProviderContainer c) async {
 /// Restarts downloads that were queued or in flight when the app last closed.
 Future<void> resumeDownloads(ProviderContainer c) async {
   try {
+    final manager = c.read(downloadManagerProvider);
+    // Pages iOS fetched while the app was away (ios_page_handoff.dart).
+    if (!kIsWeb && Platform.isIOS) {
+      try {
+        await collectHandedOffPages(manager);
+      } catch (_) {}
+    }
     final backends = await c.read(allBackendsProvider.future);
-    await c
-        .read(downloadManagerProvider)
-        .resumePending({for (final b in backends) b.config.id: b});
+    await manager.resumePending({for (final b in backends) b.config.id: b});
   } catch (_) {
     // Best-effort; the Downloads screen can still resume a task by hand.
   }

@@ -173,7 +173,7 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
     return {...n, 'isRead': s.read, 'lastPageRead': s.page};
   }
 
-  Future<List<Series>> _memberSeries({String? category}) async {
+  Future<List<Series>> _memberSeries({String? category, SeriesSort sort = SeriesSort.title}) async {
     final lib = await _memberLibrary(fresh: true);
     final ids = [
       for (final t in lib.values)
@@ -185,11 +185,13 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
     ];
     if (ids.isEmpty) return const [];
     final data = await _gql(
-      'query(\$ids: [Int!]) { mangas(filter: {id: {in: \$ids}}) { nodes { $_mangaFields } } }',
+      'query(\$ids: [Int!]) { mangas(filter: {id: {in: \$ids}}) { nodes { $_libraryFields } } }',
       {'ids': ids},
     );
+    // ponytail: "Last read" here is the owner's read dates; the friend's
+    // progress records carry no time yet.
     return [
-      for (final e in (data['mangas']['nodes'] as List).cast<Map<String, dynamic>>())
+      for (final e in sortLibraryNodes(data['mangas']['nodes'] as List, sort))
         _seriesFromJson(_asMember(e, lib[e['id']])),
     ];
   }
@@ -303,6 +305,10 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
   static const _mangaFields =
       'id title thumbnailUrl inLibrary unreadCount chapters { totalCount } meta { key value }';
 
+  /// [_mangaFields] plus what the library sorts by.
+  static const _libraryFields = '$_mangaFields inLibraryAt '
+      'latestReadChapter { lastReadAt } latestUploadedChapter { uploadDate }';
+
   @override
   Future<PagedResult<Series>> listSeries({
     String? libraryId,
@@ -316,11 +322,12 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
     List<dynamic> nodes;
     List<Series>? memberItems;
     if (await isMember) {
-      memberItems = await _memberSeries(category: libraryId?.replaceFirst('member:', ''));
+      memberItems = await _memberSeries(
+          category: libraryId?.replaceFirst('member:', ''), sort: sort);
       nodes = const [];
     } else if (libraryId != null) {
       final data = await _gql(
-        'query(\$id: Int!) { category(id: \$id) { mangas { nodes { $_mangaFields } } } }',
+        'query(\$id: Int!) { category(id: \$id) { mangas { nodes { $_libraryFields } } } }',
         {'id': int.parse(libraryId)},
       );
       // A title taken out of the library can keep its category link.
@@ -329,12 +336,13 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
           .toList();
     } else {
       final data = await _gql(
-        '{ mangas(condition: {inLibrary: true}) { nodes { $_mangaFields } } }',
+        '{ mangas(condition: {inLibrary: true}) { nodes { $_libraryFields } } }',
       );
       nodes = data['mangas']['nodes'] as List;
     }
 
-    var items = memberItems ?? nodes.map((e) => _seriesFromJson(e)).toList();
+    var items =
+        memberItems ?? sortLibraryNodes(nodes, sort).map(_seriesFromJson).toList();
     if (unreadOnly) {
       items = items.where((s) => !s.isFullyRead).toList();
     }
@@ -887,6 +895,46 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
     return created['createCategory']['category']['id'] as int;
   }
 
+  /// The category names [seriesId] is in (empty = Default).
+  Future<List<String>> categoriesOf(String seriesId) async {
+    final id = int.parse(seriesId);
+    if (await isMember) return (await _memberLibrary(fresh: true))[id]?.categories ?? const [];
+    final data = await _gql(
+      'query(\$id: Int!) { manga(id: \$id) { categories { nodes { name } } } }',
+      {'id': id},
+    );
+    return [
+      for (final c in data['manga']['categories']['nodes'] as List)
+        if (c['name'] != 'Default') c['name'] as String,
+    ];
+  }
+
+  /// Puts [seriesId] in exactly [names] (none = Default); missing ones are created.
+  Future<void> setCategories(String seriesId, List<String> names) async {
+    final id = int.parse(seriesId);
+    if (await isMember) {
+      final t = (await _memberLibrary(fresh: true))[id];
+      if (t == null) return addToMemberLibrary(id, categories: names);
+      final updated = MemberTitle(
+        mangaId: t.mangaId,
+        title: t.title,
+        sourceId: t.sourceId,
+        categories: names,
+        readThrough: t.readThrough,
+        readCount: t.readCount,
+      );
+      await _members.put(updated);
+      _memberLib?[id] = updated;
+      return;
+    }
+    final ids = [for (final n in names) await ensureCategory(n)];
+    await _gql(
+      'mutation(\$id: Int!, \$cats: [Int!]!) { updateMangaCategories(input: '
+      '{id: \$id, patch: {clearCategories: true, addToCategories: \$cats}}) { manga { id } } }',
+      {'id': id, 'cats': ids},
+    );
+  }
+
   /// Adds a manga (by its Suwayomi id, from [searchSourceCatalog]) to the
   /// library and assigns it to [categoryIds].
   Future<void> addToLibraryWithCategories(int mangaId, List<int> categoryIds) async {
@@ -1299,4 +1347,25 @@ class SuwayomiBackend implements ReaderBackend, SeriesMetadataEditor {
       );
     }
   }
+}
+
+/// Library nodes (with [SuwayomiBackend._libraryFields]) in [sort] order:
+/// titles A-Z, dates newest first. Titles never read sink to the bottom of
+/// "Last read", A-Z among themselves.
+List<Map<String, dynamic>> sortLibraryNodes(List<dynamic> nodes, SeriesSort sort) {
+  int time(Object? v) => int.tryParse('${v ?? ''}') ?? 0;
+  int key(Map<String, dynamic> e) => switch (sort) {
+        SeriesSort.lastRead => time(e['latestReadChapter']?['lastReadAt']),
+        SeriesSort.dateAdded => time(e['inLibraryAt']),
+        SeriesSort.dateUpdated ||
+        SeriesSort.releaseDate =>
+          time(e['latestUploadedChapter']?['uploadDate']),
+        SeriesSort.title => 0,
+      };
+  String title(Map<String, dynamic> e) => '${e['title'] ?? ''}'.toLowerCase();
+  return nodes.cast<Map<String, dynamic>>().toList()
+    ..sort((a, b) {
+      final byKey = key(b).compareTo(key(a));
+      return byKey != 0 ? byKey : title(a).compareTo(title(b));
+    });
 }

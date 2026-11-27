@@ -111,7 +111,13 @@ class ComicRecommender {
 Future<List<ComicRec>> computeComicRecommendations(KapowarrClient client) async {
   final library = await client.getVolumes();
   if (library.isEmpty) return const [];
-  final terms = ComicRecommender.searchTerms(library);
+  // The top dozen interests, five a day in turn, so the list moves on
+  // instead of repeating the same five searches forever.
+  final pool = ComicRecommender.searchTerms(library, limit: 12);
+  final day = DateTime.now().difference(DateTime(2026)).inDays;
+  final terms = [
+    for (var i = 0; i < pool.length && i < 5; i++) pool[(day * 5 + i) % pool.length],
+  ];
   final results = <String, List<KapowarrSearchResult>>{};
   await Future.wait(terms.map((t) async {
     try {
@@ -142,21 +148,22 @@ class ComicRecCache {
     );
   }
 
-  static Future<List<ComicRec>?> load({Duration maxAge = const Duration(days: 7)}) async {
+  /// The saved set and when it was made; null when missing or past [maxAge].
+  static Future<({List<ComicRec> items, DateTime at})?> load(
+      {Duration maxAge = const Duration(days: 7)}) async {
     final raw = (await Hive.openBox<String>(_boxName)).get(_key);
     if (raw == null) return null;
     try {
       final json = jsonDecode(raw) as Map<String, dynamic>;
-      if (DateTime.now().toUtc().difference(DateTime.parse(json['at'] as String)) > maxAge) {
-        return null;
-      }
-      return [
+      final at = DateTime.parse(json['at'] as String);
+      if (DateTime.now().toUtc().difference(at) > maxAge) return null;
+      return (at: at, items: [
         for (final e in json['items'] as List)
           ComicRec(
             KapowarrSearchResult.fromJson(e['volume'] as Map<String, dynamic>),
             e['because'] as String,
           ),
-      ];
+      ]);
     } catch (_) {
       return null;
     }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hive_test/hive_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shaddai_reader/app/providers.dart';
 import 'package:shaddai_reader/core/collections/collections_store.dart';
 import 'package:shaddai_reader/core/backend/models.dart';
@@ -93,6 +94,7 @@ class _FakeBackend implements ReaderBackend {
 void main() {
   late CollectionsStore collections;
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     await setUpTestHive();
     collections = CollectionsStore();
     await collections.init();

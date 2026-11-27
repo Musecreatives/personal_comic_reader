@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/brand_seal.dart';
 import '../../app/design_tokens.dart';
@@ -10,6 +11,10 @@ import '../../app/motion.dart';
 import '../../app/providers.dart';
 import '../../core/backend/models.dart';
 import '../../core/backend/reader_backend.dart';
+import '../../backends/local/local_backend.dart';
+import '../../backends/opds/opds_backend.dart';
+import '../../backends/suwayomi/suwayomi_backend.dart';
+import '../search/category_picker.dart';
 import '../shared/ink_chip.dart';
 import '../shared/error_state.dart';
 import '../shared/series_cover.dart';
@@ -43,7 +48,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   _ViewMode _viewMode = _ViewMode.grid;
   bool _unreadOnly = false;
-  SeriesSort _sort = SeriesSort.title;
+  SeriesSort? _sort;
   final _searchController = TextEditingController();
   String _search = '';
 
@@ -94,10 +99,73 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     _loadPage(backend, reset: true);
   }
 
-  void _selectLibrary(String libraryId) {
+  /// "Last read" needs reading times, which Komga and OPDS don't give.
+  static bool _hasLastRead(ReaderBackend b) => b is SuwayomiBackend || b is LocalBackend;
+
+  String _prefKey(ReaderBackend b, String what) => 'library_${what}_${b.config.id}';
+
+  /// Reads the saved sort, and (unless [deepLinked] to a library) the
+  /// saved category, then loads the shelf.
+  Future<void> _openTabRoot(ReaderBackend backend, {bool deepLinked = false}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || _backend != backend) return;
+    final saved = prefs.getString(_prefKey(backend, 'sort'));
+    var sort = SeriesSort.values.where((v) => v.name == saved).firstOrNull ??
+        (_hasLastRead(backend) ? SeriesSort.lastRead : SeriesSort.title);
+    if (sort == SeriesSort.lastRead && !_hasLastRead(backend)) sort = SeriesSort.title;
+    _sort = sort;
+    if (deepLinked) return _loadPage(backend, reset: true);
+    // An OPDS root is a catalogue of feeds, not a shelf: open its first one.
+    if (backend is OpdsBackend) return _resolveDefaultLibrary(backend);
+    setState(() => _libraryId = prefs.getString(_prefKey(backend, 'category')));
+    _loadPage(backend, reset: true);
+  }
+
+  /// Null = every category.
+  void _selectLibrary(String? libraryId) {
     if (libraryId == _libraryId) return;
     setState(() => _libraryId = libraryId);
-    if (_backend != null) _loadPage(_backend!, reset: true);
+    final backend = _backend;
+    if (backend == null) return;
+    final key = _prefKey(backend, 'category');
+    SharedPreferences.getInstance().then(
+        (p) => libraryId == null ? p.remove(key) : p.setString(key, libraryId));
+    _loadPage(backend, reset: true);
+  }
+
+  void _setSort(SeriesSort sort) {
+    setState(() => _sort = sort);
+    final backend = _backend;
+    if (backend == null) return;
+    final key = _prefKey(backend, 'sort');
+    SharedPreferences.getInstance().then((p) => p.setString(key, sort.name));
+    _loadPage(backend, reset: true);
+  }
+
+  /// Newest read first, from this app's reading history (synced across
+  /// devices); titles it hasn't seen keep the server's order after them.
+  List<Series> _byHistory(ReaderBackend backend, List<Series> items) {
+    final last = <String, DateTime>{};
+    for (final e in ref.read(historyStoreProvider).list()) {
+      if (e.serverId != null && e.serverId != backend.config.id) continue;
+      last.putIfAbsent(e.seriesId, () => e.timestamp); // list() is newest first
+    }
+    final order = {for (final (i, s) in items.indexed) s.id: i};
+    return [...items]..sort((a, b) {
+        final ta = last[a.id], tb = last[b.id];
+        if (ta != null && tb != null) return tb.compareTo(ta);
+        if (ta != null) return -1;
+        if (tb != null) return 1;
+        return order[a.id]!.compareTo(order[b.id]!);
+      });
+  }
+
+  Future<void> _changeCategories(Series s) async {
+    final backend = _backend;
+    if (backend is! SuwayomiBackend) return;
+    if (await changeCategories(context, backend, s.id, s.title) && mounted) {
+      _loadPage(backend, reset: true);
+    }
   }
 
   Future<void> _loadPage(ReaderBackend backend, {bool reset = false}) async {
@@ -111,22 +179,28 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       });
     }
     if (!_hasNext) return;
+    final sort = _sort;
+    if (sort == null) return; // the tab root is still reading saved choices
 
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      final byRead = sort == SeriesSort.lastRead;
       final result = await backend.listSeries(
         libraryId: _libraryId,
         page: _page,
-        sort: _sort,
+        // Reordered by history below, so it takes the whole shelf at once
+        // (Suwayomi and local libraries are held in memory either way).
+        size: byRead ? 100000 : 20,
+        sort: sort,
         unreadOnly: _unreadOnly,
         search: _search.isEmpty ? null : _search,
       );
       if (!mounted) return;
       setState(() {
-        _items.addAll(result.items);
+        _items.addAll(byRead ? _byHistory(backend, result.items) : result.items);
         _total = result.totalElements;
         _hasNext = result.hasNext;
         _page++;
@@ -196,13 +270,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (_libraryId == null || previousBackend != null) {
             // Tab root (no deep-linked id) or an actual server switch -
             // whatever _libraryId held (if anything) belongs to a
-            // different backend, so resolve a fresh default.
+            // different backend: open on the category picked last time,
+            // or every category at once.
             WidgetsBinding.instance
-                .addPostFrameCallback((_) => _resolveDefaultLibrary(backend));
+                .addPostFrameCallback((_) => _openTabRoot(backend));
           } else {
             // First-ever build with an explicit deep-linked id - use it.
             WidgetsBinding.instance.addPostFrameCallback(
-                (_) => _loadPage(backend, reset: true));
+                (_) => _openTabRoot(backend, deepLinked: true));
           }
         }
 
@@ -237,11 +312,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               ? _ViewMode.list
                               : _ViewMode.grid;
                         }),
-                        sort: _sort,
-                        onSort: (sort) {
-                          setState(() => _sort = sort);
-                          _loadPage(backend, reset: true);
-                        },
+                        sort: _sort ?? SeriesSort.title,
+                        sorts: [
+                          if (_hasLastRead(backend)) SeriesSort.lastRead,
+                          SeriesSort.dateUpdated,
+                          SeriesSort.dateAdded,
+                          if (backend is! SuwayomiBackend) SeriesSort.releaseDate,
+                          SeriesSort.title,
+                        ],
+                        onSort: _setSort,
                         searchController: _searchController,
                         onSearch: (value) {
                           _search = value;
@@ -280,7 +359,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             hasScrollBody: false,
             child: AppErrorState(
               error: _error!,
-              onRetry: () => _libraryId == null
+              onRetry: () => _libraryId == null && backend is OpdsBackend
                   ? _resolveDefaultLibrary(backend)
                   : _loadPage(backend, reset: true),
             ),
@@ -319,8 +398,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       SliverPadding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         sliver: _viewMode == _ViewMode.grid
-            ? _SeriesGrid(items: _items, backend: backend)
-            : _SeriesList(items: _items, backend: backend),
+            ? _SeriesGrid(items: _items, backend: backend, onLongPress: _changeCategories)
+            : _SeriesList(items: _items, backend: backend, onLongPress: _changeCategories),
       ),
       if (_loading)
         const SliverToBoxAdapter(
@@ -354,15 +433,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 class _SeriesGrid extends StatelessWidget {
   final List<Series> items;
   final ReaderBackend backend;
+  final ValueChanged<Series> onLongPress;
 
-  const _SeriesGrid({required this.items, required this.backend});
+  const _SeriesGrid({required this.items, required this.backend, required this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
     return SliverGrid(
       gridDelegate: _gridDelegate,
       delegate: SliverChildBuilderDelegate(
-        (context, i) => _SeriesTile(series: items[i], backend: backend),
+        (context, i) => _SeriesTile(
+            series: items[i], backend: backend, onLongPress: onLongPress),
         childCount: items.length,
       ),
     );
@@ -372,8 +453,9 @@ class _SeriesGrid extends StatelessWidget {
 class _SeriesTile extends StatelessWidget {
   final Series series;
   final ReaderBackend backend;
+  final ValueChanged<Series> onLongPress;
 
-  const _SeriesTile({required this.series, required this.backend});
+  const _SeriesTile({required this.series, required this.backend, required this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
@@ -381,9 +463,11 @@ class _SeriesTile extends StatelessWidget {
     return MergeSemantics(
       child: Semantics(
         button: true,
+        onLongPressHint: backend is SuwayomiBackend ? 'Change categories' : null,
         child: PressScale(
           child: GestureDetector(
             onTap: () => context.push('/series/${Uri.encodeComponent(s.id)}'),
+            onLongPress: backend is SuwayomiBackend ? () => onLongPress(s) : null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -465,8 +549,9 @@ class _SkeletonGrid extends StatelessWidget {
 class _SeriesList extends StatelessWidget {
   final List<Series> items;
   final ReaderBackend backend;
+  final ValueChanged<Series> onLongPress;
 
-  const _SeriesList({required this.items, required this.backend});
+  const _SeriesList({required this.items, required this.backend, required this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
@@ -476,6 +561,7 @@ class _SeriesList extends StatelessWidget {
           final s = items[i];
           return InkWell(
             onTap: () => context.push('/series/${Uri.encodeComponent(s.id)}'),
+            onLongPress: backend is SuwayomiBackend ? () => onLongPress(s) : null,
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
@@ -610,6 +696,7 @@ class _LibraryHeader extends StatelessWidget {
   final _ViewMode viewMode;
   final VoidCallback onToggleView;
   final SeriesSort sort;
+  final List<SeriesSort> sorts;
   final ValueChanged<SeriesSort> onSort;
   final TextEditingController searchController;
   final ValueChanged<String> onSearch;
@@ -620,12 +707,13 @@ class _LibraryHeader extends StatelessWidget {
   final String countLabel;
   final Future<List<Library>>? librariesFuture;
   final String? selectedLibraryId;
-  final ValueChanged<String> onSelectLibrary;
+  final ValueChanged<String?> onSelectLibrary;
 
   const _LibraryHeader({
     required this.viewMode,
     required this.onToggleView,
     required this.sort,
+    required this.sorts,
     required this.onSort,
     required this.searchController,
     required this.onSearch,
@@ -640,10 +728,11 @@ class _LibraryHeader extends StatelessWidget {
   });
 
   static const _sortLabels = {
-    SeriesSort.title: 'Title',
+    SeriesSort.lastRead: 'Last read',
+    SeriesSort.dateUpdated: 'Latest chapter',
     SeriesSort.dateAdded: 'Date added',
-    SeriesSort.dateUpdated: 'Date updated',
     SeriesSort.releaseDate: 'Release date',
+    SeriesSort.title: 'Title A-Z',
   };
 
   @override
@@ -685,11 +774,11 @@ class _LibraryHeader extends StatelessWidget {
                     initialValue: sort,
                     onSelected: onSort,
                     itemBuilder: (context) => [
-                      for (final entry in _sortLabels.entries)
+                      for (final option in sorts)
                         CheckedPopupMenuItem(
-                          value: entry.key,
-                          checked: entry.key == sort,
-                          child: Text(entry.value),
+                          value: option,
+                          checked: option == sort,
+                          child: Text(_sortLabels[option]!),
                         ),
                     ],
                     child: const _HeaderIconButton(icon: Icons.sort_rounded),
@@ -754,20 +843,23 @@ class _LibraryHeader extends StatelessWidget {
                   // Let the row scroll out to the screen edge, not the padding.
                   clipBehavior: Clip.none,
                   children: [
-                    _FilterChip(label: 'All', selected: !unreadOnly, onTap: () {
-                      if (unreadOnly) onToggleUnread();
-                    }),
-                    const SizedBox(width: 7),
+                    // A filter switched on and off, apart from the
+                    // categories (one of which may well be called "Unread").
                     _FilterChip(
-                      label: 'Unread',
+                      label: 'Not finished',
                       selected: unreadOnly,
-                      onTap: () {
-                        if (!unreadOnly) onToggleUnread();
-                      },
+                      onTap: onToggleUnread,
                     ),
                     // The collections/categories, as chips at every width.
                     if (libraries.length > 1) ...[
                       const _ChipDivider(),
+                      _FilterChip(
+                        label: 'All',
+                        selected: selectedLibraryId == null,
+                        tinted: true,
+                        onTap: () => onSelectLibrary(null),
+                      ),
+                      const SizedBox(width: 7),
                       for (final lib in libraries) ...[
                         _FilterChip(
                           label: lib.name,

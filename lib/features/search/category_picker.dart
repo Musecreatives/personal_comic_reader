@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/design_tokens.dart';
+import '../../backends/suwayomi/suwayomi_backend.dart';
 import '../shared/app_sheet.dart';
 import '../shared/ink_chip.dart';
 
@@ -37,10 +38,56 @@ Future<List<String>> pickCategories(
   return picked;
 }
 
+/// Moves a library title between categories: the picker opens on the ones
+/// it's in now. Returns true when they changed.
+Future<bool> changeCategories(BuildContext context, SuwayomiBackend backend,
+    String seriesId, String title) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final (all, current) =
+        await (backend.listLibraries(), backend.categoriesOf(seriesId)).wait;
+    if (!context.mounted) return false;
+    final picked = await showAppSheet<List<String>>(
+      context: context,
+      grabber: true,
+      isScrollControlled: true,
+      builder: (_) => _CategorySheet(
+        names: [
+          for (final l in all)
+            if (l.name.trim().isNotEmpty && l.name != 'Default') l.name,
+        ],
+        initial: current.toSet(),
+        heading: title,
+        action: 'Save',
+      ),
+    );
+    if (picked == null || _same(picked, current)) return false;
+    await backend.setCategories(seriesId, picked);
+    messenger.showSnackBar(SnackBar(
+      content: Text(picked.isEmpty ? 'Moved to Default' : 'In ${picked.join(', ')}'),
+      duration: const Duration(seconds: 2),
+    ));
+    return true;
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text("Couldn't change categories: $e")));
+    return false;
+  }
+}
+
+bool _same(List<String> a, List<String> b) =>
+    a.length == b.length && a.toSet().containsAll(b);
+
 class _CategorySheet extends StatefulWidget {
   final List<String> names;
   final Set<String> initial;
-  const _CategorySheet({required this.names, required this.initial});
+  final String heading;
+  final String action;
+  const _CategorySheet({
+    required this.names,
+    required this.initial,
+    this.heading = 'Add to which category?',
+    this.action = 'Add to library',
+  });
 
   @override
   State<_CategorySheet> createState() => _CategorySheetState();
@@ -77,7 +124,8 @@ class _CategorySheetState extends State<_CategorySheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Add to which category?', style: AppText.heading()),
+            Text(widget.heading,
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.heading()),
             const SizedBox(height: 4),
             Text(
               _chosen.isEmpty
@@ -121,7 +169,7 @@ class _CategorySheetState extends State<_CategorySheet> {
             const SizedBox(height: 16),
             InkButton(
               filled: true,
-              label: 'Add to library',
+              label: widget.action,
               onTap: () => Navigator.pop(context, [
                 for (final n in _names)
                   if (_chosen.contains(n)) n,

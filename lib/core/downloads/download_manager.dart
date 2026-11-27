@@ -45,6 +45,9 @@ class DownloadManager {
   /// Whether a chapter is downloading right now.
   bool get isBusy => _activeCount > 0;
 
+  /// The server a queued book downloads from, once it has been attached.
+  ReaderBackend? backendFor(String bookId) => _backends[bookId];
+
   void _notify() {
     if (!_changes.isClosed) _changes.add(null);
   }

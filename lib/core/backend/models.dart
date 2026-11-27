@@ -153,6 +153,6 @@ class ReadList {
   });
 }
 
-enum SeriesSort { title, dateAdded, dateUpdated, releaseDate }
+enum SeriesSort { title, dateAdded, dateUpdated, releaseDate, lastRead }
 
 enum SortDirection { asc, desc }

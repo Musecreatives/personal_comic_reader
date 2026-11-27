@@ -703,6 +703,20 @@ class SuwayomiMaintenanceClient {
     throw Exception('Restore is taking longer than expected - check Suwayomi directly.');
   }
 
+  /// Installs an extension from its .apk ([bytes]), for one no repo lists.
+  Future<void> installExtensionFile(Uint8List bytes, {required String filename}) async {
+    final form = FormData.fromMap({
+      'operations': '{"query":"mutation(\$f: Upload!){ installExternalExtension(input:{extensionFile:\$f}){ extension { name } } }","variables":{"f":null}}',
+      'map': '{"0":["variables.f"]}',
+      '0': MultipartFile.fromBytes(bytes, filename: filename),
+    });
+    final res = await _dio.post('/api/graphql', data: form);
+    final data = res.data as Map<String, dynamic>;
+    if (data['errors'] != null) {
+      throw Exception('Suwayomi GraphQL error: ${data['errors']}');
+    }
+  }
+
   String jsonEncodeOperations() =>
       '{"query":"mutation(\$backup: Upload!){ restoreBackup(input:{backup:\$backup}){ id status { state } } }","variables":{"backup":null}}';
 }

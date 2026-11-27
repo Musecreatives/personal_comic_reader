@@ -14,6 +14,7 @@ import '../../core/backend/reader_backend.dart';
 import '../../core/history/history_entry.dart';
 import '../../core/discovery/recommender.dart';
 import '../discovery/discovery_providers.dart';
+import '../../backends/suwayomi/suwayomi_backend.dart';
 import '../shared/ink_chip.dart';
 import '../shared/error_state.dart';
 import '../shared/series_cover.dart';
@@ -415,7 +416,12 @@ class _HomeBodyState extends ConsumerState<_HomeBody> {
                               ),
                             UpdatesStrip(serverId: _filter),
                             if (recs.length >= 3 && suwayomiVisible)
-                              _RecommendedShelf(recs: recs.take(12).toList()),
+                              _RecommendedShelf(
+                                recs: recs.take(12).toList(),
+                                // Covers come from the Suwayomi server as it
+                                // is set up now, not as it was when saved.
+                                backend: ref.watch(suwayomiBackendProvider).valueOrNull,
+                              ),
                             if (recent.length >= 3)
                               _JustAdded(rows: recent, onOpen: _openSeries),
                             if (shelf.isEmpty && recent.isEmpty && heroes.isEmpty)
@@ -1066,7 +1072,8 @@ class _ContinueShelf extends StatelessWidget {
 /// where they can be added.
 class _RecommendedShelf extends StatelessWidget {
   final List<Recommendation> recs;
-  const _RecommendedShelf({required this.recs});
+  final SuwayomiBackend? backend;
+  const _RecommendedShelf({required this.recs, required this.backend});
 
   @override
   Widget build(BuildContext context) {
@@ -1113,7 +1120,11 @@ class _RecommendedShelf extends StatelessWidget {
                               child: ClipRRect(
                                 borderRadius: BorderRadius.zero,
                                 child: SizedBox.expand(
-                                  child: SeriesCover(imageUrl: r.candidate.thumbnailUrl),
+                                  child: SeriesCover(
+                                    imageUrl: backend?.thumbnailUrlForSeries('${r.candidate.id}') ??
+                                        r.candidate.thumbnailUrl,
+                                    headers: backend?.imageHeaders ?? const {},
+                                  ),
                                 ),
                               ),
                             ),

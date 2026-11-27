@@ -75,6 +75,9 @@ Future<T?> showAppSheet<T>({
     // the screen, 450px on a landscape tablet, and a three-action sheet
     // overflowed it. The constraints below cap it at 90% instead.
     isScrollControlled: true,
+    // Above the shell (nav rail, resume bar), as dialogs are: in the tab's
+    // own navigator the resume bar covered a sheet's bottom button.
+    useRootNavigator: true,
     useSafeArea: useSafeArea,
     // Content draws its own SheetGrabber (or asks for one via [grabber]);
     // the theme's Android drag handle would make two.

@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import '../core/downloads/download_manager.dart';
 import '../core/downloads/download_models.dart';
+import '../core/downloads/ios_page_handoff.dart';
 
 /// AppDelegate.swift: asks iOS for background time while downloads run.
 const _iosChannel = MethodChannel('shaddai/background_time');
@@ -32,8 +34,19 @@ void keepDownloadsAlive(DownloadManager manager) {
         eventAction: ForegroundTaskEventAction.nothing(),
         // Swiping the app away ends its downloads, so end the service too.
         stopWithTask: true,
+        // Screen off: keep the CPU and the Wi-Fi radio awake.
+        allowWakeLock: true,
+        allowWifiLock: true,
       ),
     );
+  }
+
+  if (Platform.isIOS) {
+    // Leaving the screen: iOS's own downloader takes the rest of the queue
+    // (ios_page_handoff.dart), inside the background time asked for below.
+    AppLifecycleListener(onPause: () {
+      if (manager.isBusy) handOffPages(manager).catchError((_) {});
+    });
   }
 
   var active = false;

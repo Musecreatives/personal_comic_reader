@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -61,16 +62,39 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
       if (!force) {
         final cached = await ComicRecCache.load();
         if (cached != null) {
-          if (mounted) setState(() => _comics = cached);
+          if (mounted) setState(() => _comics = cached.items);
+          _precacheCovers(cached.items);
+          // Shown at once; past a day old, a fresh set replaces it quietly.
+          if (DateTime.now().toUtc().difference(cached.at) < const Duration(days: 1)) return;
+          if (mounted) setState(() => _comicsBusy = false);
+          try {
+            final fresh = await computeComicRecommendations(client);
+            if (mounted && fresh.isNotEmpty) setState(() => _comics = fresh);
+            _precacheCovers(fresh);
+          } catch (_) {
+            // Offline or ComicVine busy: the saved set stays up.
+          }
           return;
         }
       }
       final recs = await computeComicRecommendations(client);
       if (mounted) setState(() => _comics = recs);
+      _precacheCovers(recs);
     } catch (e) {
       if (mounted) setState(() => _comicsError = '$e');
     } finally {
       if (mounted) setState(() => _comicsBusy = false);
+    }
+  }
+
+  /// Starts every poster downloading now, not as each scrolls into view:
+  /// ComicVine's image server takes about a second per cover.
+  void _precacheCovers(List<ComicRec> recs) {
+    if (!mounted) return;
+    for (final r in recs) {
+      if (r.volume.coverUrl.isEmpty) continue;
+      precacheImage(CachedNetworkImageProvider(r.volume.coverUrl), context,
+          onError: (_, _) {});
     }
   }
 
@@ -263,7 +287,9 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
           delay: Duration(milliseconds: 30 * math.min(i, 8)),
           child: _RecTile(
             title: c.title,
-            imageUrl: c.thumbnailUrl,
+            // From the server as set up now: a saved list can hold an old address.
+            imageUrl: backend?.thumbnailUrlForSeries('${c.id}') ?? c.thumbnailUrl,
+            headers: backend?.imageHeaders ?? const {},
             caption: r.because.map(_cap).join(', '),
             adding: _adding.contains(c.id),
             added: _added.contains(c.id),
@@ -345,6 +371,7 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
 class _RecTile extends StatelessWidget {
   final String title;
   final String? imageUrl;
+  final Map<String, String> headers;
   final String caption;
   final bool adding;
   final bool added;
@@ -352,6 +379,7 @@ class _RecTile extends StatelessWidget {
   const _RecTile({
     required this.title,
     required this.imageUrl,
+    this.headers = const {},
     required this.caption,
     required this.adding,
     required this.added,
@@ -369,7 +397,7 @@ class _RecTile extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                SeriesCover(imageUrl: imageUrl),
+                SeriesCover(imageUrl: imageUrl, headers: headers),
                 Positioned(
                   right: 8,
                   bottom: 8,

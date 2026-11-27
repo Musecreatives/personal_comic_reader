@@ -150,6 +150,8 @@ class KomgaBackend implements ReaderBackend, SeriesMetadataEditor {
       case SeriesSort.dateAdded:
         return 'createdDate';
       case SeriesSort.dateUpdated:
+      // Not offered for Komga (no series read date); kept for the switch.
+      case SeriesSort.lastRead:
         return 'lastModifiedDate';
       case SeriesSort.releaseDate:
         return 'booksMetadata.releaseDate';

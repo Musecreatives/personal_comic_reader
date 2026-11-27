@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Library opens on everything you follow, last read first.** Sort by Last
+  read, Latest chapter, Date added or Title (the sort now actually works on
+  Suwayomi), and the app remembers your sort and category per server. The
+  "Unread" filter is now **Not finished**, so it can't be mistaken for a
+  category called Unread.
+- **Change a title's categories** by long-pressing its poster, or from
+  **⋯ → Change categories** on the title page.
+- **Install an extension from an .apk file** (Sources → Extensions) for ones
+  no repo lists.
+- **Descriptions open in full** with Read more.
+- **Recommendations:** manga posters load again, and comic picks refresh daily
+  and rotate through more of your interests.
+- **Downloads carry on while the app is in the background** on iPhone and
+  iPad, and keep Wi-Fi awake with the screen off on Android.
+- Sheets no longer hide their bottom button behind the "continue reading" bar.
+
 ## v1.2.0: offline reading, friends, Tachiyomi import (2026-11-20)
 
 ### For friends: what's new in plain words
