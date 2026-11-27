@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.2: library by last read, categories, background downloads (2026-11-27)
 
 - **Library opens on everything you follow, last read first.** Sort by Last
   read, Latest chapter, Date added or Title (the sort now actually works on
