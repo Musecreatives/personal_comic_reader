@@ -242,13 +242,17 @@ class DebugLog extends ChangeNotifier {
     return text.length > _previewChars ? '${text.substring(0, _previewChars)}…' : text;
   }
 
+  /// Bodies with passwords, invite codes or the ntfy topic in them. Reports
+  /// carry the log, so these are never written to it.
+  static bool _private(RequestOptions o) => const [
+        '/auth/', '/records/connections', '/notify', '/admin/invites',
+      ].any(o.path.contains);
+
   late final interceptor = InterceptorsWrapper(
     onRequest: (options, handler) {
       // Added before any auth interceptor, so the URL has no api_key yet.
-      // Sign-in bodies carry passwords.
-      final private = options.path.contains('/auth/');
       final e = NetworkEntry(options.method, options.uri,
-          private ? null : _preview(options.data));
+          _private(options) ? null : _preview(options.data));
       options.extra['debugEntry'] = e;
       network.addLast(e);
       while (network.length > _max) {
@@ -264,7 +268,7 @@ class DebugLog extends ChangeNotifier {
         e.duration = DateTime.now().difference(e.at);
         final data = res.data;
         if (data is List<int>) e.bytes = data.length;
-        if (!res.requestOptions.path.contains('/auth/')) {
+        if (!_private(res.requestOptions)) {
           e.responseBody = _preview(data);
         }
         _changed();
@@ -277,7 +281,9 @@ class DebugLog extends ChangeNotifier {
         e.status = err.response?.statusCode;
         e.duration = DateTime.now().difference(e.at);
         e.error = err.message ?? err.type.name;
-        e.responseBody = _preview(err.response?.data);
+        if (!_private(err.requestOptions)) {
+          e.responseBody = _preview(err.response?.data);
+        }
         _save(LogEntry(LogLevel.warning,
             '${e.method} ${e.uri.replace(query: '')} failed: ${e.status ?? err.type.name}'));
         _changed();

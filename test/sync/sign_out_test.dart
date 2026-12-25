@@ -9,6 +9,7 @@ import 'package:shaddai_reader/app/providers.dart';
 import 'package:shaddai_reader/core/appearance/appearance_store.dart';
 import 'package:shaddai_reader/core/backend/reader_backend.dart';
 import 'package:shaddai_reader/core/collections/collections_store.dart';
+import 'package:shaddai_reader/core/debug/debug_log.dart';
 import 'package:shaddai_reader/core/comicvine/comicvine_key_store.dart';
 import 'package:shaddai_reader/core/history/history_entry.dart';
 import 'package:shaddai_reader/core/history/history_store.dart';
@@ -120,8 +121,11 @@ void main() {
       currentUsernameProvider.overrideWith((ref) => 'owner'),
     ]);
 
+    DebugLog.instance.log('GET http://k/series/secret-title failed', level: LogLevel.warning);
     await signOut(c);
 
+    expect(DebugLog.instance.logs.where((e) => e.message.contains('secret-title')), isEmpty);
+    expect(DebugLog.instance.network, isEmpty);
     expect(servers.listServers(), isEmpty);
     expect(await servers.getPassword('s1'), isNull);
     expect(history.list(), isEmpty);

@@ -507,6 +507,8 @@ Future<void> signOut(ProviderContainer c) async {
   }
 
   forgetImageLogins();
+  // It names what they read, and the next account can send it in a report.
+  DebugLog.instance.clear();
   c.read(waitingRequestsProvider.notifier).state = 0;
   await c.read(authStoreProvider).clear();
   client.updateToken(null);
