@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../backend/models.dart';
 import '../backend/reader_backend.dart';
+import '../debug/debug_log.dart';
 import 'download_models.dart';
 import 'download_store.dart';
 
@@ -132,6 +133,15 @@ class DownloadManager {
     _notify();
   }
 
+  /// The reader closed [bookId] at its end.
+  Future<void> finishedReading(String bookId) async {
+    if (!store.deleteAfterReading ||
+        store.getTask(bookId)?.state != DownloadState.done) {
+      return;
+    }
+    await cancel(bookId);
+  }
+
   /// Deletes every downloaded (or queued) chapter of a series from the device.
   Future<void> cancelSeries(String seriesId) async {
     for (final t in store.listTasks().where((t) => t.seriesId == seriesId)) {
@@ -183,18 +193,24 @@ class DownloadManager {
   /// foreground: iOS cuts the connection off when it suspends the app, so
   /// downloads that failed on a network error are retried too.
   Future<void> resumePending(Map<String, ReaderBackend> byServer) async {
+    await store.ready; // Before judging which pages are missing.
     for (final t in store.listTasks()) {
       final cutOff = t.state == DownloadState.failed && _isNetworkError(t.error);
+      // Marked done with pages missing (older versions, a kill mid-save):
+      // it would say "on device" and not open, so fetch what's missing.
+      final broken = t.state == DownloadState.done && !store.isComplete(t);
       if (t.state != DownloadState.queued &&
           t.state != DownloadState.running &&
-          !cutOff) {
+          !cutOff &&
+          !broken) {
         continue;
       }
       final backend = byServer[t.serverId];
       if (backend == null || _running.contains(t.bookId)) continue;
       _backends[t.bookId] = backend;
       if (t.state != DownloadState.queued) {
-        await store.saveTask(t.copyWith(state: DownloadState.queued));
+        await store.saveTask(t.copyWith(
+            state: DownloadState.queued, downloadedPages: broken ? 0 : null));
       }
     }
     _notify();
@@ -259,6 +275,8 @@ class DownloadManager {
         await _download(backend, bookId);
       }
     } catch (e) {
+      // The screens show a plain summary; the exact cause is kept here.
+      DebugLog.instance.log('Download of $bookId failed: $e', level: LogLevel.error);
       final current = store.getTask(bookId);
       if (current != null) {
         await store.saveTask(current.copyWith(state: DownloadState.failed, error: '$e'));

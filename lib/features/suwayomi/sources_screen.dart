@@ -1,5 +1,4 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +13,7 @@ import '../shared/app_sheet.dart';
 import '../shared/back_button.dart';
 import '../shared/error_state.dart';
 import '../shared/ink_chip.dart';
+import '../shared/series_cover.dart';
 
 /// A client for the Suwayomi server, or null when none is configured.
 /// Found among all servers, so it works whichever one is active.
@@ -986,12 +986,12 @@ class SourceIcon extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: url == null
           ? letter
-          : CachedNetworkImage(
-              imageUrl: url!,
-              httpHeaders: headers,
+          : ServerImage(
+              url: url!,
+              headers: headers,
               fit: BoxFit.cover,
-              placeholder: (_, _) => letter,
-              errorWidget: (_, _, _) => letter,
+              placeholder: letter,
+              fallback: letter,
             ),
     );
   }

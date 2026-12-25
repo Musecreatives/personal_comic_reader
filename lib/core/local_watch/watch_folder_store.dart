@@ -1,4 +1,4 @@
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 
 /// Persists the one folder auto-imported from, plus which entries under it
 /// have already been imported (by full path) so a restart doesn't re-import

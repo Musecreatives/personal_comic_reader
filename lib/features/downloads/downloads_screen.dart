@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/design_tokens.dart';
 import '../../app/providers.dart';
 import '../shared/back_button.dart';
+import '../shared/error_state.dart';
 import '../../core/backend/reader_backend.dart';
 import '../../core/downloads/download_manager.dart';
 import '../../core/downloads/download_models.dart';
@@ -20,7 +22,23 @@ class DownloadsScreen extends ConsumerStatefulWidget {
 }
 
 class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
-  _DlTab _tab = _DlTab.queue;
+  // Nothing left to fetch: open on what there is to read.
+  late _DlTab _tab = () {
+    final tasks = ref.read(downloadStoreProvider).listTasks();
+    return tasks.isNotEmpty && tasks.every((t) => t.state == DownloadState.done)
+        ? _DlTab.onDevice
+        : _DlTab.queue;
+  }();
+
+  /// Opens a finished chapter, or its title, on the server it came from:
+  /// both screens ask the active server, which may be another one.
+  Future<void> _open(DownloadTask t, {bool chapter = false}) async {
+    await activateServer(ref, t.serverId);
+    if (!mounted) return;
+    context.push(chapter
+        ? '/read/${Uri.encodeComponent(t.bookId)}'
+        : '/series/${Uri.encodeComponent(t.seriesId)}');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -84,10 +102,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                   manager: manager,
                   backend: backendAsync.valueOrNull,
                   backends: allBackends,
-                  wifiOnly: store.wifiOnly,
-                  onWifiOnlyChanged: store.setWifiOnly,
+                  store: store,
+                  onRead: (t) => _open(t, chapter: true),
                 ),
-                _DlTab.onDevice => _OnDeviceTab(store: store),
+                _DlTab.onDevice => _OnDeviceTab(store: store, onOpen: _open),
                 _DlTab.acquisition => const _AcquisitionTab(),
               },
             ),
@@ -135,7 +153,7 @@ class _TabButton extends StatelessWidget {
   }
 }
 
-class _QueueTab extends StatelessWidget {
+class _QueueTab extends StatefulWidget {
   final AsyncValue<List<DownloadTask>> queueAsync;
   final DownloadManager manager;
   final ReaderBackend? backend;
@@ -143,24 +161,38 @@ class _QueueTab extends StatelessWidget {
   /// Every configured server: a queued book must resume against the server
   /// it came from, not whichever one happens to be active.
   final List<ReaderBackend> backends;
-  final bool wifiOnly;
-  final ValueChanged<bool> onWifiOnlyChanged;
+  final DownloadStore store;
+  final ValueChanged<DownloadTask> onRead;
 
   const _QueueTab({
     required this.queueAsync,
     required this.manager,
     required this.backend,
     required this.backends,
-    required this.wifiOnly,
-    required this.onWifiOnlyChanged,
+    required this.store,
+    required this.onRead,
   });
 
+  @override
+  State<_QueueTab> createState() => _QueueTabState();
+}
+
+class _QueueTabState extends State<_QueueTab> {
+  DownloadManager get manager => widget.manager;
+
+  Future<void> _set(Future<void> Function(bool) save, bool value) async {
+    await save(value);
+    if (mounted) setState(() {});
+  }
+
   ReaderBackend? _backendFor(DownloadTask t) =>
-      backends.where((b) => b.config.id == t.serverId).firstOrNull ?? backend;
+      widget.backends.where((b) => b.config.id == t.serverId).firstOrNull ??
+      widget.backend;
 
   @override
   Widget build(BuildContext context) {
-    return queueAsync.when(
+    final store = widget.store;
+    return widget.queueAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, st) => Center(
         child: Text('$e', style: AppText.body(color: AppColors.text60)),
@@ -205,41 +237,33 @@ class _QueueTab extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
                 color: AppColors.card,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: AppColors.border),
               ),
-              child: Row(
+              child: Column(
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Wi-Fi only',
-                          style: AppText.body(
-                            size: 14,
-                            weight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Pause the queue on cellular',
-                          style: AppText.body(
-                            size: 10.5,
-                            color: AppColors.text45,
-                          ),
-                        ),
-                      ],
-                    ),
+                  _SettingRow(
+                    title: 'Wi-Fi only',
+                    help: 'Pause the queue on cellular',
+                    value: store.wifiOnly,
+                    onChanged: (v) => _set(store.setWifiOnly, v),
                   ),
-                  Switch.adaptive(
-                    value: wifiOnly,
-                    onChanged: onWifiOnlyChanged,
-                    activeThumbColor: Colors.white,
-                    activeTrackColor: AppColors.accent,
+                  // The web app has no new-chapter check to start them.
+                  if (!kIsWeb)
+                    _SettingRow(
+                      title: 'Download new chapters',
+                      help: 'For series you are reading, when the app is open',
+                      value: store.autoDownload,
+                      onChanged: (v) => _set(store.setAutoDownload, v),
+                    ),
+                  _SettingRow(
+                    title: 'Delete after reading',
+                    help: 'Removes a download once you close it at the end',
+                    value: store.deleteAfterReading,
+                    onChanged: (v) => _set(store.setDeleteAfterReading, v),
                   ),
                 ],
               ),
@@ -324,6 +348,9 @@ class _QueueTab extends StatelessWidget {
                   final b = _backendFor(task);
                   return _TaskCard(
                     task: task,
+                    onTap: task.state == DownloadState.done
+                        ? () => widget.onRead(task)
+                        : null,
                     onPause: () => manager.pause(task.bookId),
                     onResume: b == null
                         ? null
@@ -338,6 +365,55 @@ class _QueueTab extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _SettingRow extends StatelessWidget {
+  final String title;
+  final String help;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  const _SettingRow({
+    required this.title,
+    required this.help,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: AppText.body(size: 14, weight: FontWeight.w500),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    help,
+                    style: AppText.body(size: 10.5, color: AppColors.text45),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Switch.adaptive(
+              value: value,
+              onChanged: onChanged,
+              activeThumbColor: Colors.white,
+              activeTrackColor: AppColors.accent,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -380,6 +456,9 @@ class _TaskCard extends StatelessWidget {
   final Widget? leading;
   final VoidCallback? onMoveToTop;
 
+  /// Reads the chapter; only for finished ones.
+  final VoidCallback? onTap;
+
   const _TaskCard({
     required this.task,
     required this.onPause,
@@ -388,11 +467,27 @@ class _TaskCard extends StatelessWidget {
     required this.onCancel,
     this.leading,
     this.onMoveToTop,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final card = _card();
+    if (onTap == null) return card;
+    return Semantics(
+      button: true,
+      label: 'Read ${task.title}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: card,
+      ),
+    );
+  }
+
+  Widget _card() {
     final isFailed = task.state == DownloadState.failed;
+    final isDone = task.state == DownloadState.done;
     return Container(
       margin: const EdgeInsets.only(bottom: 9),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
@@ -448,7 +543,9 @@ class _TaskCard extends StatelessWidget {
           const SizedBox(height: 5),
           Text(
             isFailed
-                ? (task.error ?? 'Failed')
+                ? AppErrorState.errorHeadline(task.error ?? '')
+                : isDone
+                ? '${task.totalPages} PAGES · ON DEVICE · TAP TO READ'
                 : '${task.downloadedPages} / ${task.totalPages} PAGES · ${task.state.name.toUpperCase()}',
             style: AppText.mono(
               size: 9.5,
@@ -540,7 +637,8 @@ class _RetryChip extends StatelessWidget {
 
 class _OnDeviceTab extends StatefulWidget {
   final DownloadStore store;
-  const _OnDeviceTab({required this.store});
+  final ValueChanged<DownloadTask> onOpen;
+  const _OnDeviceTab({required this.store, required this.onOpen});
 
   @override
   State<_OnDeviceTab> createState() => _OnDeviceTabState();
@@ -612,9 +710,7 @@ class _OnDeviceTabState extends State<_OnDeviceTab> {
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     // The series page lists these chapters, offline too.
-                    onTap: () => context.push(
-                      '/series/${Uri.encodeComponent(seriesId)}',
-                    ),
+                    onTap: () => widget.onOpen(seriesTasks.first),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,

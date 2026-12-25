@@ -7,9 +7,11 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:go_router/go_router.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/brand_seal.dart';
 import 'app/chapter_notification_scheduler.dart';
@@ -26,6 +28,7 @@ import 'core/appearance/appearance_settings.dart';
 import 'core/appearance/appearance_store.dart';
 import 'core/collections/collections_store.dart';
 import 'core/debug/debug_log.dart';
+import 'core/debug/problem_reports.dart';
 import 'core/downloads/download_manager.dart';
 import 'core/history/history_store.dart';
 import 'core/history/stopped_series_store.dart';
@@ -53,17 +56,60 @@ import 'core/sync/sync_queue.dart';
 import 'features/local_library/local_library_screen.dart' show localLibraryRevisionProvider;
 import 'features/debug/report_sheet.dart';
 
-/// Starts the app. If anything before the first frame throws or hangs, the
-/// screen would otherwise stay on the launch screen forever with no clue
-/// why, so show what went wrong instead.
-Future<void> main() async {
+Future<void> main() {
   WidgetsFlutterBinding.ensureInitialized();
+  return startUp(_start, show: runApp);
+}
+
+/// Shows the logo while [start] opens the app. If [start] throws, the screen
+/// would otherwise stay on the logo with no clue why, so show what went
+/// wrong. Being slow is not a failure (a big library, or a phone that paused
+/// the app halfway): then only a line under the logo says so.
+@visibleForTesting
+Future<void> startUp(Future<void> Function() start,
+    {required void Function(Widget) show}) async {
+  // On screen from the first frame; the stores open behind it.
+  show(const LoadingApp());
+  final slow = Timer(const Duration(seconds: 45), () {
+    DebugLog.instance.log('Startup is taking over 45 seconds', level: LogLevel.warning);
+    show(const LoadingApp(slow: true));
+  });
   try {
-    await _start().timeout(const Duration(seconds: 45));
+    await start();
   } catch (e, st) {
     DebugLog.instance.log('Startup failed: $e', level: LogLevel.error, stack: st);
-    runApp(StartupErrorApp(error: e, stack: st));
+    show(StartupErrorApp(error: e, stack: st));
+  } finally {
+    slow.cancel();
   }
+}
+
+/// iOS can start the app in the background (the new-chapter check) while the
+/// phone is locked, when the saved logins can't be read and trying fails the
+/// whole startup. Wait for the unlock; elsewhere [available] gives null.
+@visibleForTesting
+Future<void> untilUnlocked(Future<bool?> Function() available) async {
+  while (await available() == false) {
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+}
+
+/// The logo animation alone, until [_start] puts the app under it.
+class LoadingApp extends StatelessWidget {
+  final bool slow;
+  const LoadingApp({super.key, this.slow = false});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: LaunchSplash(
+          hold: true,
+          note: slow
+              ? 'Still opening your library…\nIf this stays for minutes, close the app and open it again.'
+              : null,
+          child: ColoredBox(color: AppColors.page, child: const SizedBox.expand()),
+        ),
+      );
 }
 
 /// What the screen shows when [main] could not start the app.
@@ -121,29 +167,32 @@ Future<void> _start() async {
   if (kIsWeb) {
     // path_provider has no web implementation; Hive uses IndexedDB on web
     // regardless of the path passed in, so the default is fine there.
-    await Hive.initFlutter();
+    Hive.init(null);
   } else {
     // Use the OS app-data directory (not the user's visible Documents
     // folder, which on Windows is usually OneDrive-synced) so box files
     // don't clutter it or get cloud-synced as loose, meaningless filenames.
     supportDir = await getApplicationSupportDirectory();
+    await DebugLog.instance.persistTo(supportDir.path,
+        watchForCrashes: Platform.isAndroid || Platform.isIOS,
+        onScreen: switch (WidgetsBinding.instance.lifecycleState) {
+          null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+          _ => false,
+        });
     Hive.init(supportDir.path);
   }
+  await untilUnlocked(
+      const FlutterSecureStorage().isCupertinoProtectedDataAvailable);
 
   final serverStore = ServerStore();
-  await serverStore.init();
 
   final readerSettingsStore = ReaderSettingsStore();
-  await readerSettingsStore.init();
 
   final progressSync = ProgressSync();
-  await progressSync.init();
 
   final skippedBackupsStore = SkippedBackupsStore();
-  await skippedBackupsStore.init();
 
   final downloadStore = DownloadStore();
-  await downloadStore.init();
   final downloadManager = DownloadManager(
     store: downloadStore,
     // A Suwayomi chapter whose source fails comes from a linked backup.
@@ -156,16 +205,12 @@ Future<void> _start() async {
   );
 
   final pageCache = PageCache(downloadStore: downloadStore);
-  await pageCache.init();
 
-  final offlineSnapshot = OfflineSnapshot();
-  await offlineSnapshot.init();
+  final offlineSnapshot = OfflineSnapshot(downloads: downloadStore);
 
   final kapowarrConfigStore = KapowarrConfigStore();
-  await kapowarrConfigStore.init();
 
   final mediaPoolConfigStore = MediaPoolConfigStore();
-  await mediaPoolConfigStore.init();
 
   // Every connection above follows the signed-in account (startSync).
   final comicVineKeyStore = ComicVineKeyStore();
@@ -175,51 +220,65 @@ Future<void> _start() async {
     comicVine: comicVineKeyStore,
     mediaPool: mediaPoolConfigStore,
   );
-  await connectionsSync.init();
 
   final readingStatsStore = ReadingStatsStore();
-  await readingStatsStore.init();
 
   final appearanceStore = AppearanceStore();
-  await appearanceStore.init();
-  final initialAppearance = appearanceStore.get();
-  AppColors.configure(initialAppearance);
-
   final historyStore = HistoryStore();
-  await historyStore.init();
 
   final collectionsStore = CollectionsStore();
-  await collectionsStore.init();
 
   final stoppedSeriesStore = StoppedSeriesStore();
-  await stoppedSeriesStore.init();
 
   final hiddenSourcesStore = HiddenSourcesStore();
-  await hiddenSourcesStore.init();
 
   final localLibraryStore = LocalLibraryStore(
     pagesDir: supportDir == null
         ? null
         : Directory('${supportDir.path}${Platform.pathSeparator}local_library_pages'),
   );
-  await localLibraryStore.init();
 
   final watchFolderStore = WatchFolderStore();
-  await watchFolderStore.init();
 
   final chapterWatchStore = ChapterWatchStore(supportDir?.path ?? '');
-  await setUpChapterNotifications();
+  unawaited(setUpChapterNotifications());
 
   final authStore = AuthStore();
-  final syncToken = await authStore.getToken();
-  final syncUsername = await authStore.getUsername();
-
   final syncQueue = SyncQueue();
-  await syncQueue.init();
+
+  // Each opens its own file, so all at once.
+  await Future.wait([
+    serverStore.init(),
+    readerSettingsStore.init(),
+    progressSync.init(),
+    skippedBackupsStore.init(),
+    downloadStore.init(),
+    pageCache.init(),
+    offlineSnapshot.init(),
+    kapowarrConfigStore.init(),
+    mediaPoolConfigStore.init(),
+    connectionsSync.init(),
+    readingStatsStore.init(),
+    appearanceStore.init(),
+    historyStore.init(),
+    collectionsStore.init(),
+    stoppedSeriesStore.init(),
+    hiddenSourcesStore.init(),
+    localLibraryStore.init(),
+    watchFolderStore.init(),
+    syncQueue.init(),
+  ]);
+  final (syncToken, syncUsername, syncUrl) = await (
+    authStore.getToken(),
+    authStore.getUsername(),
+    authStore.getSyncUrl(),
+  ).wait;
+  final initialAppearance = appearanceStore.get();
+  AppColors.configure(initialAppearance);
 
   final syncClient =
       SyncClient(
-          baseUrl: await authStore.getSyncUrl() ?? SyncClient.defaultBaseUrl(),
+          baseUrl: syncUrl ?? SyncClient.defaultBaseUrl(),
           token: syncToken);
 
   final lastRouteStore =
@@ -241,12 +300,11 @@ Future<void> _start() async {
       : (tab ?? restore ?? defaultLocation);
   final router = buildRouter(
     initialLocation: initialLocation,
-    onRouteChange: lastRouteStore.setLastRoute,
+    onRouteChange: (path) {
+      DebugLog.instance.route = path;
+      lastRouteStore.setLastRoute(path);
+    },
   );
-  if (tab != null && restore != tab) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => router.push(restore!));
-  }
-
   // `container` isn't assigned until below, but this closure is only ever
   // called later (on a filesystem event), by which point it will be - a
   // plain forward reference, not a use-before-assignment.
@@ -293,7 +351,12 @@ Future<void> _start() async {
   // Best-effort - don't block startup on a network round trip. Failures
   // just mean this device stays on what it already has locally until
   // the next successful sync (e.g. next app launch).
-  if (syncToken != null) unawaited(startSync(container));
+  if (syncToken != null) {
+    unawaited(startSync(container).then((_) => _reportLastCrash(container)));
+  }
+  if (!kIsWeb && Platform.isIOS) {
+    unawaited(_moveLogins(authStore, serverStore));
+  }
   keepDownloadsAlive(downloadManager);
   unawaited(resumeDownloads(container));
   unawaited(watchFolderService.start());
@@ -302,6 +365,49 @@ Future<void> _start() async {
     container: container,
     child: ShaddaiReaderApp(router: router),
   ));
+  if (tab != null && restore != tab) {
+    // runApp swaps the app in on a timer; the loading screen may draw a
+    // frame before that, so wait for the app's own first one.
+    Timer.run(() => WidgetsBinding.instance
+        .addPostFrameCallback((_) => router.push(restore!)));
+  }
+}
+
+/// Once per device: logins saved by older versions, for the background check
+/// to read while the phone is locked (see backgroundSecrets).
+Future<void> _moveLogins(AuthStore auth, ServerStore servers) async {
+  const done = 'logins_moved';
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(done) ?? false) return;
+    await auth.resave();
+    await servers.resavePasswords();
+    await prefs.setBool(done, true);
+  } catch (e) {
+    // Locked halfway, say; the next launch carries on.
+    DebugLog.instance.log('Moving saved logins failed: $e', level: LogLevel.warning);
+  }
+}
+
+/// After a run that ended in a crash, files a report with its saved log on
+/// the owner's own sync server. Only for the owner: a friend's log holds
+/// what they read, so theirs is sent only when they press Report.
+Future<void> _reportLastCrash(ProviderContainer c) async {
+  if (!DebugLog.instance.endedBadly ||
+      c.read(syncStatusProvider).phase != SyncPhase.idle ||
+      !c.read(isOwnerProvider)) {
+    return;
+  }
+  try {
+    await sendReport(
+        c.read(syncClientProvider),
+        buildReport(
+            kind: ReportKind.crash,
+            title: 'The app closed by itself',
+            details: 'Sent automatically on the next launch.'));
+  } catch (e) {
+    DebugLog.instance.log('Crash report not sent: $e', level: LogLevel.warning);
+  }
 }
 
 const _tabs = ['/home', '/search', '/library', '/history', '/settings'];
@@ -358,6 +464,17 @@ class _ShaddaiReaderAppState extends ConsumerState<ShaddaiReaderApp>
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      DebugLog.instance.setOnScreen(state == AppLifecycleState.resumed);
+
+  // Flutter drops its decoded images itself; the reader's pages are ours.
+  @override
+  void didHaveMemoryPressure() {
+    DebugLog.instance.log('The system is short of memory', level: LogLevel.warning);
+    ref.read(pageCacheProvider).releaseMemory();
+  }
+
   // The System theme mode follows the device: repaint when it flips
   // between light and dark.
   @override
@@ -387,6 +504,7 @@ class _ShaddaiReaderAppState extends ConsumerState<ShaddaiReaderApp>
         child: SyncScheduler(
           child: ChapterNotificationScheduler(
             child: ConnectivityBanner(
+              onOpenDownloads: () => router.push('/settings/downloads'),
               child: _DebugButton(
                 router: router,
                 child: RepaintBoundary(

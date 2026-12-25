@@ -14,6 +14,7 @@ import '../../app/motion.dart';
 import '../../app/providers.dart';
 import '../../backends/suwayomi/suwayomi_backend.dart';
 import '../../core/backend/models.dart';
+import '../../core/downloads/download_manager.dart';
 import '../../core/backend/reader_backend.dart';
 import '../../core/history/history_entry.dart';
 import '../../core/history/history_store.dart';
@@ -329,6 +330,7 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody>
   late final ReadingStatsStore _statsStore =
       ref.read(readingStatsStoreProvider);
   late final HistoryStore _historyStore = ref.read(historyStoreProvider);
+  late final DownloadManager _downloads = ref.read(downloadManagerProvider);
   late final StateController<int> _historyRevision =
       ref.read(historyRevisionProvider.notifier);
 
@@ -381,6 +383,9 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody>
     // landscape lock alone.
     if (--_openReaders == 0) SystemChrome.setPreferredOrientations(const []);
     _checkpointSession();
+    if (_completedAt(_currentPage)) {
+      unawaited(_downloads.finishedReading(_main.id));
+    }
     super.dispose();
   }
 

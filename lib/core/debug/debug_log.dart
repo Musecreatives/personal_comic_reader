@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -13,7 +14,12 @@ class LogEntry {
   final LogLevel level;
   final String message;
   final String? stack;
-  LogEntry(this.level, this.message, {this.stack}) : at = DateTime.now();
+  LogEntry(this.level, this.message, {this.stack, DateTime? at})
+      : at = at ?? DateTime.now();
+
+  factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(
+      LogLevel.values.byName(j['level'] as String), j['message'] as String,
+      stack: j['stack'] as String?, at: DateTime.parse(j['at'] as String).toLocal());
 
   Map<String, dynamic> toJson() => {
         'at': at.toUtc().toIso8601String(),
@@ -54,10 +60,15 @@ class NetworkEntry {
 }
 
 /// In-app logs and network activity (the Pulse idea): kept in memory, shown
-/// on the Diagnostics screen and attached to problem reports.
+/// on the Diagnostics screen and attached to problem reports. Warnings,
+/// errors and failed calls also go to a file ([persistTo]), so they outlive
+/// the crash they explain.
 class DebugLog extends ChangeNotifier {
   DebugLog._();
   static final instance = DebugLog._();
+
+  @visibleForTesting
+  factory DebugLog.forTest() => DebugLog._();
 
   static const _max = 400;
   static const _previewChars = 2000;
@@ -101,8 +112,89 @@ class DebugLog extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static const _maxSaved = 200;
+  File? _file;
+  File? _running;
+  int _saved = 0;
+  String _route = '';
+
+  /// Whether the previous run ended while the app was on screen, without
+  /// the system telling it: a native crash, or killed for using too much
+  /// memory. Neither leaves an error in Dart to catch.
+  bool endedBadly = false;
+
+  /// Loads what the previous run left in [dirPath] and saves this run's
+  /// problems there as they happen. [watchForCrashes] is for phones, where
+  /// leaving the screen always comes before a normal end. [onScreen] is
+  /// false when iOS starts the app in the background for the chapter check.
+  Future<void> persistTo(String dirPath,
+      {required bool watchForCrashes, bool onScreen = true}) async {
+    try {
+      final file = File('$dirPath${Platform.pathSeparator}problems.jsonl');
+      if (await file.exists()) {
+        final old = <LogEntry>[];
+        for (final line in const LineSplitter()
+            .convert(utf8.decode(await file.readAsBytes(), allowMalformed: true))) {
+          try {
+            old.add(LogEntry.fromJson(jsonDecode(line) as Map<String, dynamic>));
+          } catch (_) {} // Cut off by the crash.
+        }
+        final keep = old.length > _maxSaved ? old.sublist(old.length - _maxSaved) : old;
+        await file.writeAsString([for (final e in keep) '${jsonEncode(e.toJson())}\n'].join());
+        for (final e in keep.reversed) {
+          logs.addFirst(e);
+        }
+      }
+      _file = file;
+      if (!watchForCrashes) return;
+      final running = File('$dirPath${Platform.pathSeparator}on_screen');
+      if (await running.exists()) {
+        endedBadly = true;
+        log(
+            'The app closed by itself last time (a crash, or the system took '
+            'its memory back). Last screen: ${await running.readAsString()}',
+            level: LogLevel.error);
+      }
+      _running = running;
+      setOnScreen(onScreen);
+    } catch (_) {
+      // Logging must never stop the app from starting.
+    }
+  }
+
+  /// Marks the app as on screen, or as gone from it (a normal end).
+  void setOnScreen(bool on) {
+    final running = _running;
+    if (running == null) return;
+    try {
+      if (on) {
+        running.writeAsStringSync(_route);
+      } else if (running.existsSync()) {
+        running.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  /// The current screen, named in the note about a crash.
+  set route(String path) {
+    _route = path;
+    if (_running?.existsSync() ?? false) setOnScreen(true);
+  }
+
+  /// Written at once, not buffered: the next line of code may be the crash.
+  void _save(LogEntry e) {
+    // An error repeating every frame must not fill the disk.
+    if (_file == null || _saved >= _maxSaved) return;
+    _saved++;
+    try {
+      _file!.writeAsStringSync('${jsonEncode(e.toJson())}\n', mode: FileMode.append);
+    } catch (_) {}
+  }
+
   void log(String message, {LogLevel level = LogLevel.info, Object? stack}) {
-    logs.addLast(LogEntry(level, message, stack: stack?.toString()));
+    final entry = LogEntry(level, message, stack: stack?.toString());
+    logs.addLast(entry);
+    if (level != LogLevel.info) _save(entry);
     while (logs.length > _max) {
       logs.removeFirst();
     }
@@ -115,6 +207,9 @@ class DebugLog extends ChangeNotifier {
 
   void clear() {
     logs.clear();
+    try {
+      _file?.writeAsStringSync('');
+    } catch (_) {}
     network.clear();
     _changed();
   }
@@ -183,6 +278,8 @@ class DebugLog extends ChangeNotifier {
         e.duration = DateTime.now().difference(e.at);
         e.error = err.message ?? err.type.name;
         e.responseBody = _preview(err.response?.data);
+        _save(LogEntry(LogLevel.warning,
+            '${e.method} ${e.uri.replace(query: '')} failed: ${e.status ?? err.type.name}'));
         _changed();
       }
       handler.next(err);

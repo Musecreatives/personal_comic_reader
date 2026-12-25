@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../network/image_origins.dart';
 import 'download_manager.dart';
 import 'download_models.dart' show DownloadState;
+import 'download_store.dart' show notAnImage;
 
 /// iOS freezes the app a few seconds after it leaves the screen, and the
 /// download loop with it. So when it leaves, the pages still to fetch go to
@@ -31,7 +32,12 @@ Future<void> handOffPages(DownloadManager manager) async {
     final fetchId = t.sourceBookId ?? t.bookId;
     try {
       var total = t.totalPages;
-      if (total == 0) total = (await backend.getBook(fetchId)).pageCount;
+      if (total == 0) {
+        total = (await backend.getBook(fetchId)).pageCount;
+        // Remembered, so the chapter can be finished with no server later.
+        final now = store.getTask(t.bookId);
+        if (now != null) await store.saveTask(now.copyWith(totalPages: total));
+      }
       for (var p = t.downloadedPages; p < total && tasks.length < _maxPages; p++) {
         if (store.hasPage(fetchId, p)) continue;
         final uri = await backend.pageUri(fetchId, p);
@@ -70,7 +76,7 @@ Future<void> collectHandedOffPages(DownloadManager manager) async {
     if (page != null) {
       final fetchId = Uri.decodeComponent(name.substring(0, cut));
       final bytes = await f.readAsBytes();
-      if (bytes.isNotEmpty && !manager.store.hasPage(fetchId, page)) {
+      if (!notAnImage(bytes) && !manager.store.hasPage(fetchId, page)) {
         await manager.store.putPage(fetchId, page, bytes);
       }
     }

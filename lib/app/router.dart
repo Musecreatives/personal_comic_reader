@@ -26,6 +26,7 @@ import '../features/kapowarr/kapowarr_volumes_screen.dart';
 import '../features/library/library_screen.dart';
 import '../features/local_library/local_library_screen.dart';
 import '../features/settings/comicvine_settings_screen.dart';
+import '../features/settings/alerts_screen.dart';
 import '../features/settings/invites_screen.dart';
 import '../features/settings/server_admin_screen.dart';
 import '../features/settings/requests_screen.dart';
@@ -190,6 +191,10 @@ GoRouter buildRouter({
     GoRoute(
       path: '/settings/requests',
       builder: (context, state) => const RequestsScreen(),
+    ),
+    GoRoute(
+      path: '/settings/alerts',
+      builder: (context, state) => const AlertsScreen(),
     ),
     GoRoute(
       path: '/settings/invites',

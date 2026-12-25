@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:hive_test/hive_test.dart';
+import 'package:hive_ce/hive.dart';
+import '../hive_test_box.dart';
 import 'package:shaddai_reader/core/downloads/download_store.dart';
 import 'package:shaddai_reader/core/reader/page_cache.dart';
 
@@ -19,13 +19,10 @@ void main() {
 
     final store = DownloadStore();
     await store.init();
-    expect(store.hasPage('b1', 1), isTrue);
+    // Readable at once; found and measured in the background after init.
     expect((await store.getPage('b1', 0))!.length, 100);
-
-    // Sizes of old pages are measured in the background after init.
-    for (var i = 0; i < 50 && store.totalSize != 150; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await store.ready;
+    expect(store.hasPage('b1', 1), isTrue);
     expect(store.totalSize, 150);
 
     await store.putPage('b2', 0, Uint8List(7));

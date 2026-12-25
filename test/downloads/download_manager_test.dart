@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 import 'package:shaddai_reader/core/backend/models.dart';
 import 'package:shaddai_reader/core/backend/reader_backend.dart';
 import 'package:shaddai_reader/core/downloads/download_manager.dart';
@@ -231,6 +231,34 @@ void main() {
     for (var i = 0; i < 5; i++) {
       expect(store.hasPage('b1', i), true);
     }
+  });
+
+  test('a chapter read to the end is deleted only when asked for, and only if finished',
+      () async {
+    final store = DownloadStore();
+    await store.init();
+    final manager = _track(DownloadManager(store: store));
+    Future<void> add(String id, DownloadState state) async {
+      await store.saveTask(DownloadTask(bookId: id, seriesId: 's', seriesTitle: 'S',
+          title: id, totalPages: 1, downloadedPages: 1, state: state));
+      await store.putPage(id, 0, Uint8List.fromList([1]));
+    }
+
+    await add('read', DownloadState.done);
+    await add('partial', DownloadState.paused);
+    await add('other', DownloadState.done);
+
+    await manager.finishedReading('read');
+    expect(store.hasPage('read', 0), true, reason: 'off by default');
+
+    await store.setDeleteAfterReading(true);
+    await manager.finishedReading('read');
+    await manager.finishedReading('partial');
+    await manager.finishedReading('never downloaded');
+    expect(store.getTask('read'), isNull);
+    expect(store.hasPage('read', 0), false);
+    expect(store.hasPage('partial', 0), true);
+    expect(store.hasPage('other', 0), true);
   });
 
   test('pause stops mid-download; resume finishes it', () async {

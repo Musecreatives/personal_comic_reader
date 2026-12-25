@@ -18,8 +18,37 @@ class ChapterWatchStore {
   File get _servers =>
       File('$dirPath${Platform.pathSeparator}chapter_watch_servers.json');
 
-  Future<Map<String, int>> loadCounts() async {
-    final json = await _read(_counts);
+  File get _requests =>
+      File('$dirPath${Platform.pathSeparator}request_watch.json');
+
+  /// The last-seen status of each series request (request_check.dart).
+  Future<Map<String, String>> loadRequests() async {
+    final json = await _read(_requests);
+    return json is Map ? json.cast<String, String>() : {};
+  }
+
+  Future<void> saveRequests(Map<String, String> seen) => _write(_requests, seen);
+
+  File get _pending =>
+      File('$dirPath${Platform.pathSeparator}chapters_to_download.json');
+
+  /// New chapters found but not queued for download yet. The background
+  /// check adds to it; only the open app can download.
+  Future<Map<String, int>> loadPending() => _readInts(_pending);
+
+  Future<void> savePending(Map<String, int> pending) => _write(_pending, pending);
+
+  File get _quiet => File('$dirPath${Platform.pathSeparator}alerts_quiet.json');
+
+  /// Whether this device leaves alerts to ntfy (alerts_screen.dart).
+  Future<bool> loadQuiet() async => await _read(_quiet) == true;
+
+  Future<void> saveQuiet(bool quiet) => _write(_quiet, quiet);
+
+  Future<Map<String, int>> loadCounts() => _readInts(_counts);
+
+  static Future<Map<String, int>> _readInts(File f) async {
+    final json = await _read(f);
     if (json is! Map) return {};
     return {
       for (final e in json.entries)

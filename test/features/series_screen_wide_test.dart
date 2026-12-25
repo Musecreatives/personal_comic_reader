@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shaddai_reader/app/providers.dart';
 import 'package:shaddai_reader/core/backend/models.dart';
 import 'package:shaddai_reader/core/backend/reader_backend.dart';
+import 'package:shaddai_reader/core/downloads/download_manager.dart';
+import 'package:shaddai_reader/core/downloads/download_models.dart';
 import 'package:shaddai_reader/features/series/series_screen.dart';
 
 class _FakeBackend implements ReaderBackend {
@@ -71,6 +73,20 @@ class _FakeBackend implements ReaderBackend {
   String thumbnailUrlForBook(String bookId) => '';
 }
 
+class _FakeManager extends Fake implements DownloadManager {
+  final enqueued = <String>[];
+  @override
+  Future<void> enqueueBook(
+    ReaderBackend backend, {
+    required String bookId,
+    required String seriesId,
+    required String seriesTitle,
+    required String title,
+    required int totalPages,
+  }) async =>
+      enqueued.add(bookId);
+}
+
 void main() {
   testWidgets(
       'on a wide (desktop) screen, the chapter list actually renders rows',
@@ -118,4 +134,45 @@ void main() {
     expect(find.text('Chapter 0'), findsOneWidget);
     expect(find.text('Chapter 4'), findsOneWidget);
   });
+
+  // Phone, and the tablet sizes CLAUDE.md asks for.
+  for (final size in const [Size(390, 844), Size(1101, 688), Size(688, 1101)]) {
+    testWidgets('only a download that is moving shows a spinner at $size', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final books = [
+        for (var i = 0; i < 2; i++)
+          Book(id: 'b$i', seriesId: 's1', title: 'Chapter $i', number: '$i',
+              pageCount: 10, completed: false),
+      ];
+      DownloadTask task(String id, DownloadState state) => DownloadTask(
+          bookId: id, seriesId: 's1', seriesTitle: 'T', title: id,
+          totalPages: 10, state: state);
+      final manager = _FakeManager();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          chaptersNewestFirstProvider.overrideWith((ref) => false),
+          activeBackendProvider.overrideWith((ref) async => _FakeBackend(
+              const Series(id: 's1', libraryId: 'l', title: 'Test Series',
+                  booksCount: 2, booksReadCount: 0, booksUnreadCount: 2),
+              books)),
+          downloadManagerProvider.overrideWithValue(manager),
+          downloadQueueProvider.overrideWith((ref) => Stream.value([
+                task('b0', DownloadState.failed),
+                task('b1', DownloadState.paused),
+              ])),
+        ],
+        child: const MaterialApp(home: SeriesScreen(seriesId: 's1')),
+      ));
+      await tester.pumpAndSettle(); // an endless spinner would time out here
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      final retry = find.byTooltip('Download failed. Try again');
+      await tester.ensureVisible(retry);
+      expect(tester.getSize(retry).height, greaterThanOrEqualTo(44));
+      await tester.tap(retry);
+      expect(manager.enqueued, ['b0']);
+    });
+  }
 }

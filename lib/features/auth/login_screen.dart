@@ -46,6 +46,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     final username = _usernameController.text.trim();
     final password = _passwordController.text;
     if (username.isEmpty || password.isEmpty) {
@@ -190,18 +191,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     style: AppText.body(size: 14, color: AppColors.text60),
                   ),
                   const SizedBox(height: 28),
-                  _Field(controller: _usernameController, label: 'Username'),
+                  _Field(
+                    controller: _usernameController,
+                    label: 'Username',
+                    action: TextInputAction.next,
+                  ),
                   const SizedBox(height: 12),
                   _Field(
                     controller: _passwordController,
                     label: 'Password',
                     obscure: true,
+                    // The invite code is still to come on a new account.
+                    action: _creatingAccount
+                        ? TextInputAction.next
+                        : TextInputAction.done,
+                    onSubmitted: _creatingAccount ? null : _submit,
                   ),
                   if (_creatingAccount) ...[
                     const SizedBox(height: 12),
                     _Field(
                       controller: _inviteCodeController,
                       label: 'Invite code',
+                      onSubmitted: _submit,
                     ),
                   ],
                   if (_error != null) ...[
@@ -241,7 +252,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                   const SizedBox(height: 8),
                   if (_editingUrl)
-                    _Field(controller: _urlController, label: 'Sync server')
+                    _Field(
+                      controller: _urlController,
+                      label: 'Sync server',
+                      onSubmitted: _submit,
+                    )
                   else
                     TextButton(
                       onPressed: _submitting
@@ -266,13 +281,23 @@ class _Field extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final bool obscure;
-  const _Field({required this.controller, required this.label, this.obscure = false});
+  final TextInputAction action;
+  final VoidCallback? onSubmitted;
+  const _Field({
+    required this.controller,
+    required this.label,
+    this.obscure = false,
+    this.action = TextInputAction.done,
+    this.onSubmitted,
+  });
 
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
       obscureText: obscure,
+      textInputAction: action,
+      onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
       style: AppText.body(size: 14),
       decoration: InputDecoration(
         labelText: label,

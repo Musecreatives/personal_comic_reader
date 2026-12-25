@@ -2,7 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 
 import '../backends/komga/komga_backend.dart';
 import '../core/network/image_origins.dart';
@@ -29,6 +29,7 @@ import '../core/kapowarr/kapowarr_config_store.dart';
 import '../core/media_pool/media_pool_config_store.dart';
 import '../core/local_watch/watch_folder_service.dart';
 import '../core/local_watch/watch_folder_store.dart';
+import '../core/debug/debug_log.dart';
 import '../core/notifications/chapter_watch_store.dart';
 import '../core/reader/page_cache.dart';
 import '../core/reader/progress_sync.dart';
@@ -111,18 +112,15 @@ ReaderBackend buildBackend(
   String password, {
   required LocalLibraryStore localStore,
 }) {
+  final backend = switch (config.type) {
+    ServerType.komga => KomgaBackend(config: config, password: password),
+    ServerType.suwayomi => SuwayomiBackend(config: config, password: password),
+    ServerType.opds => OpdsBackend(config: config, password: password),
+    ServerType.local => LocalBackend(config: config, store: localStore),
+  } as ReaderBackend;
   // Its covers may carry its login; outside covers must not (see there).
-  trustImageOrigin(config.baseUrl);
-  switch (config.type) {
-    case ServerType.komga:
-      return KomgaBackend(config: config, password: password);
-    case ServerType.suwayomi:
-      return SuwayomiBackend(config: config, password: password);
-    case ServerType.opds:
-      return OpdsBackend(config: config, password: password);
-    case ServerType.local:
-      return LocalBackend(config: config, store: localStore);
-  }
+  trustImageOrigin(config.baseUrl, backend.imageHeaders);
+  return backend;
 }
 
 /// The live backend instance for whichever server is active. UI code
@@ -508,6 +506,8 @@ Future<void> signOut(ProviderContainer c) async {
     if (Hive.isBoxOpen(box)) await Hive.box<String>(box).clear();
   }
 
+  forgetImageLogins();
+  c.read(waitingRequestsProvider.notifier).state = 0;
   await c.read(authStoreProvider).clear();
   client.updateToken(null);
   c.read(currentUsernameProvider.notifier).state = null;
@@ -534,12 +534,16 @@ Future<void> resumeDownloads(ProviderContainer c) async {
     if (!kIsWeb && Platform.isIOS) {
       try {
         await collectHandedOffPages(manager);
-      } catch (_) {}
+      } catch (e) {
+        DebugLog.instance.log('Collecting background pages failed: $e',
+            level: LogLevel.warning);
+      }
     }
     final backends = await c.read(allBackendsProvider.future);
     await manager.resumePending({for (final b in backends) b.config.id: b});
-  } catch (_) {
+  } catch (e) {
     // Best-effort; the Downloads screen can still resume a task by hand.
+    DebugLog.instance.log('Resuming downloads failed: $e', level: LogLevel.warning);
   }
 }
 
@@ -561,6 +565,10 @@ final syncStatusProvider = StateProvider<SyncStatus>((ref) => const SyncStatus()
 // ponytail: in memory, owner until the first sync answers; persist it in
 // AuthStore if a friend offline at launch ever sees the owner rows.
 final isOwnerProvider = StateProvider<bool>((ref) => true);
+
+/// Series requests waiting for the owner, as of the last check
+/// (chapter_notification_scheduler.dart).
+final waitingRequestsProvider = StateProvider<int>((ref) => 0);
 
 /// Bumped when synced stats change so the Stats screen refetches.
 final statsRevisionProvider = StateProvider<int>((ref) => 0);

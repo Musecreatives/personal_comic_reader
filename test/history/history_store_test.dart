@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 import 'package:shaddai_reader/core/history/history_entry.dart';
 import 'package:shaddai_reader/core/history/history_store.dart';

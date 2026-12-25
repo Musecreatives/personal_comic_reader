@@ -44,7 +44,7 @@ class SettingsScreen extends ConsumerWidget {
     final owner = ref.watch(isOwnerProvider);
     final mode = ref.watch(appearanceProvider).themeMode;
     // Live status beside a row, where it is cheap to know. Storage size (a
-    // disk walk) and pending requests (a network call) stay on their pages.
+    // disk walk) stays on its page.
     final queued = (ref.watch(downloadQueueProvider).valueOrNull ?? const [])
         .where(
           (t) =>
@@ -52,6 +52,7 @@ class SettingsScreen extends ConsumerWidget {
               t.state == DownloadState.running,
         )
         .length;
+    final waiting = ref.watch(waitingRequestsProvider);
     final streak = ref.watch(readingStreakProvider);
     final shelves = ref.watch(collectionCountProvider);
     final newestFirst = ref.watch(chaptersNewestFirstProvider);
@@ -127,6 +128,12 @@ class SettingsScreen extends ConsumerWidget {
                       () => context.push('/settings/appearance'),
                       meta: _modeName(mode),
                     ),
+                    if (ref.watch(currentUsernameProvider) != null)
+                      _Row(
+                        'Phone alerts',
+                        'New chapters and requests, through ntfy',
+                        () => context.push('/settings/alerts'),
+                      ),
                     _Row(
                       'Newest chapters first',
                       'Title pages open on the latest chapter',
@@ -173,6 +180,7 @@ class SettingsScreen extends ConsumerWidget {
                         'Requests',
                         'Series your friends asked for',
                         () => context.push('/settings/requests'),
+                        meta: waiting > 0 ? '$waiting WAITING' : null,
                       ),
                       _Row(
                         'Invite friends',

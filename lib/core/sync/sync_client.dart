@@ -94,6 +94,23 @@ class SeriesRequest {
       );
 }
 
+/// Alerts sent through ntfy (sync service `/notify`).
+class AlertSettings {
+  final bool enabled;
+
+  /// Where they are posted; null while off. Whoever knows it can read them.
+  final String? topic;
+  final String server;
+
+  const AlertSettings({required this.enabled, this.topic, required this.server});
+
+  factory AlertSettings.fromJson(Map<String, dynamic> j) => AlertSettings(
+        enabled: j['enabled'] as bool,
+        topic: j['topic'] as String?,
+        server: j['server'] as String,
+      );
+}
+
 class SyncAuthException implements Exception {
   final String message;
   const SyncAuthException(this.message);
@@ -290,6 +307,14 @@ class SyncClient {
   Future<void> revokeInvite(String code) async {
     await _dio.delete('/admin/invites/$code');
   }
+
+  Future<AlertSettings> alerts() async =>
+      AlertSettings.fromJson((await _dio.get('/notify')).data as Map<String, dynamic>);
+
+  Future<AlertSettings> setAlerts(bool enabled) async => AlertSettings.fromJson(
+      (await _dio.put('/notify', data: {'enabled': enabled})).data as Map<String, dynamic>);
+
+  Future<void> testAlert() => _dio.post('/notify/test');
 
   Future<List<SyncRecord>> pull(String resource, {String since = ''}) async {
     final res = await _dio.get('/records/$resource', queryParameters: {

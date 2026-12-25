@@ -1,4 +1,4 @@
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 
 /// Series the user has chosen to stop reading. They vanish from Home (hero,
 /// "Continue reading", the now-reading pill) but nothing changes on the

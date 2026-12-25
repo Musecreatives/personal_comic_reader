@@ -13,6 +13,7 @@ import '../../app/motion.dart';
 import '../../app/providers.dart';
 import '../../backends/local/local_importer.dart';
 import '../../backends/local/local_library_store.dart';
+import '../../core/downloads/download_models.dart';
 import '../../core/media_pool/webdav_client.dart';
 import '../shared/back_button.dart';
 import '../shared/series_cover.dart';
@@ -430,6 +431,10 @@ class _LocalLibraryScreenState extends ConsumerState<LocalLibraryScreen> {
     ref.watch(localLibraryRevisionProvider);
     final store = ref.watch(localLibraryStoreProvider);
     final series = store.listSeries();
+    final downloaded = {
+      for (final t in ref.watch(downloadQueueProvider).valueOrNull ?? const <DownloadTask>[])
+        if (t.state == DownloadState.done) t.seriesId,
+    }.length;
 
     return Scaffold(
       backgroundColor: AppColors.page,
@@ -457,6 +462,21 @@ class _LocalLibraryScreenState extends ConsumerState<LocalLibraryScreen> {
                 style: AppText.body(size: 12, color: AppColors.text45),
               ),
             ),
+            // Chapters saved from a server are read from Downloads, but this
+            // is where people look for them.
+            if (downloaded > 0)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                child: ListTile(
+                  onTap: () => context.push('/settings/downloads'),
+                  leading: Icon(Icons.download_done_rounded, color: AppColors.accentLink),
+                  title: Text('Downloaded from your servers',
+                      style: AppText.body(size: 14, weight: FontWeight.w600)),
+                  subtitle: Text('$downloaded ${downloaded == 1 ? 'TITLE' : 'TITLES'} · READ OFFLINE',
+                      style: AppText.mono(size: 10.5, color: AppColors.text60)),
+                  trailing: Icon(Icons.chevron_right, color: AppColors.text45),
+                ),
+              ),
             if (!kIsWeb)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),

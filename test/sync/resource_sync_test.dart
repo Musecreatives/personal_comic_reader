@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:hive_test/hive_test.dart';
+import 'package:hive_ce/hive.dart';
+import '../hive_test_box.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 import 'package:shaddai_reader/core/sync/resource_sync.dart';
 import 'package:shaddai_reader/core/sync/sync_client.dart';

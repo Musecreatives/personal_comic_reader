@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 
 import 'package:shaddai_reader/app/platform_style.dart';
 import 'package:shaddai_reader/app/providers.dart';

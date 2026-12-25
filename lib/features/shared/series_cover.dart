@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -85,14 +86,62 @@ class SeriesCover extends ConsumerWidget {
         errorBuilder: (context, error, stack) => const _CoverFallback(),
       );
     }
+    return ServerImage(
+      url: url,
+      headers: imageHeadersFor(url, headers),
+      fit: fit,
+      // Some sources' covers are 2000px and more; a grid of them decoded at
+      // full size takes hundreds of MB.
+      cacheWidth: framed ? 720 : 1080,
+      placeholder: Container(
+        color: Theme.of(ref.context).colorScheme.surfaceContainerHigh,
+      ),
+      fallback: const _CoverFallback(),
+    );
+  }
+}
+
+/// An image from a server, kept on disk so it also shows offline. On the web
+/// the browser does the keeping: there, cached_network_image goes blank when
+/// a picture is shown a second time (it decodes the same <img> again, and
+/// Flutter empties that element when the first copy is dropped).
+class ServerImage extends StatelessWidget {
+  const ServerImage({
+    super.key,
+    required this.url,
+    required this.headers,
+    required this.fit,
+    required this.placeholder,
+    required this.fallback,
+    this.cacheWidth,
+  });
+
+  final String url;
+  final Map<String, String> headers;
+  final BoxFit fit;
+  final Widget placeholder;
+  final Widget fallback;
+  final int? cacheWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb) {
+      return Image.network(
+        url,
+        headers: headers,
+        fit: fit,
+        cacheWidth: cacheWidth,
+        frameBuilder: (_, child, frame, _) => frame == null ? placeholder : child,
+        errorBuilder: (_, _, _) => fallback,
+      );
+    }
     return CachedNetworkImage(
       imageUrl: url,
-      httpHeaders: imageHeadersFor(url, headers),
+      httpHeaders: headers,
       fit: fit,
-      placeholder: (context, url) => Container(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
-      ),
-      errorWidget: (context, url, error) => const _CoverFallback(),
+      memCacheWidth: cacheWidth,
+      placeholder: (_, _) => placeholder,
+      errorWidget: (_, _, _) => fallback,
     );
   }
 }

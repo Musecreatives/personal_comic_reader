@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 
 /// One imported archive/folder - shown as a "series" holding one or more
 /// chapters (multiple archives sharing a title group under one record).

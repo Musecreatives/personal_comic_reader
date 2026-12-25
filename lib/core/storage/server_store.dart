@@ -1,9 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 
 import '../backend/reader_backend.dart';
+import '../sync/auth_store.dart' show backgroundSecrets;
 
 /// Persists [ServerConfig]s (non-secret fields in Hive, password in secure
 /// storage) and tracks which one is active.
@@ -23,7 +24,7 @@ class ServerStore {
   void Function()? onChanged;
 
   ServerStore({FlutterSecureStorage? secureStorage})
-      : _secure = secureStorage ?? const FlutterSecureStorage();
+      : _secure = secureStorage ?? backgroundSecrets;
 
   Future<void> init() async {
     _box = await Hive.openBox<String>(_boxName);
@@ -65,6 +66,16 @@ class ServerStore {
 
   Future<String?> getPassword(String serverId) {
     return _secure.read(key: _passwordKey(serverId));
+  }
+
+  /// See [backgroundSecrets].
+  Future<void> resavePasswords() async {
+    for (final s in listServers()) {
+      final password = await getPassword(s.id);
+      if (password != null) {
+        await _secure.write(key: _passwordKey(s.id), value: password);
+      }
+    }
   }
 
   Future<void> deleteServer(String id) async {

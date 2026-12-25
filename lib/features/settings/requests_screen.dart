@@ -21,9 +21,15 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
   late Future<List<SeriesRequest>> _future = _load();
   final _busy = <int>{};
 
-  Future<List<SeriesRequest>> _load() => ref
-      .read(syncClientProvider)
-      .requests(all: ref.read(isOwnerProvider));
+  Future<List<SeriesRequest>> _load() async {
+    final owner = ref.read(isOwnerProvider);
+    final items = await ref.read(syncClientProvider).requests(all: owner);
+    if (owner && mounted) {
+      ref.read(waitingRequestsProvider.notifier).state =
+          items.where((r) => r.status == 'waiting').length;
+    }
+    return items;
+  }
 
   void _reload() => setState(() => _future = _load());
 

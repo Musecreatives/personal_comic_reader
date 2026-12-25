@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 import 'package:shaddai_reader/core/sources/hidden_sources_store.dart';
 
 void main() {

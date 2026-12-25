@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce/hive.dart';
 
 import '../backend/reader_backend.dart';
 import '../downloads/download_store.dart';
@@ -32,7 +32,8 @@ class PageCache {
 
   /// Lazy, like the download store's pages: a plain box reads every page
   /// into memory when it opens, which ran iPhones out of memory at launch.
-  late final LazyBox<Uint8List> _box;
+  /// Opened in the background, as the download store's is.
+  late final Future<LazyBox<Uint8List>> _pages;
 
   /// Byte size of each cached page, by the same key, so the cache's size is
   /// known without reading pages back from disk.
@@ -57,9 +58,13 @@ class PageCache {
   Stream<({String bookId, int pageIndex})> get failures => _failures.stream;
 
   Future<void> init() async {
-    _box = await Hive.openLazyBox<Uint8List>(_boxName);
-    _sizes = await Hive.openBox<int>(_sizesBoxName);
-    _settings = await Hive.openBox<int>(_settingsBoxName);
+    final (sizes, settings) = await (
+      Hive.openBox<int>(_sizesBoxName),
+      Hive.openBox<int>(_settingsBoxName),
+    ).wait;
+    _sizes = sizes;
+    _settings = settings;
+    _pages = Hive.openLazyBox<Uint8List>(_boxName);
     // Pages cached before sizes were tracked: measure them once in the
     // background, then trim to the limit.
     _ready = _backfillSizes().then((_) => _trim()).catchError((_) {});
@@ -70,10 +75,14 @@ class PageCache {
   Future<void> get ready => _ready;
 
   Future<void> _backfillSizes() async {
-    final missing = _box.keys.where((k) => !_sizes.containsKey(k)).toList();
+    final box = await _pages;
+    if (!box.isOpen || !_sizes.isOpen) return;
+    await _sizes
+        .deleteAll(_sizes.keys.where((k) => !box.containsKey(k)).toList());
+    final missing = box.keys.where((k) => !_sizes.containsKey(k)).toList();
     for (final key in missing) {
-      if (!_box.isOpen) return;
-      final bytes = await _box.get(key);
+      if (!box.isOpen) return;
+      final bytes = await box.get(key);
       if (bytes != null) await _sizes.put(key, bytes.lengthInBytes);
     }
   }
@@ -92,7 +101,7 @@ class PageCache {
   /// Empties the reading cache. Downloaded chapters are not touched.
   Future<void> clearAll() async {
     _memory.clear();
-    await _box.clear();
+    await (await _pages).clear();
     await _sizes.clear();
   }
 
@@ -103,13 +112,14 @@ class PageCache {
     var total = sizeBytes;
     final limit = limitBytes;
     if (total <= limit) return;
+    final box = await _pages;
     final drop = [];
-    for (final key in _box.keys) {
+    for (final key in box.keys) {
       if (total <= limit) break;
       total -= _sizes.get(key) ?? 0;
       drop.add(key);
     }
-    await _box.deleteAll(drop);
+    await box.deleteAll(drop);
     await _sizes.deleteAll(drop);
   }
 
@@ -117,7 +127,7 @@ class PageCache {
   /// just fetched again next time.
   Future<void> _save(String key, Uint8List bytes) async {
     try {
-      await _box.put(key, bytes);
+      await (await _pages).put(key, bytes);
       await _sizes.put(key, bytes.lengthInBytes);
       await _trim();
     } catch (_) {}
@@ -144,8 +154,9 @@ class PageCache {
       return downloaded;
     }
 
-    final onDisk = await _box.get(key);
-    if (onDisk != null) {
+    final onDisk =
+        _sizes.containsKey(key) ? await (await _pages).get(key) : null;
+    if (onDisk != null && !notAnImage(onDisk)) {
       _store(key, onDisk);
       return onDisk;
     }
@@ -167,11 +178,23 @@ class PageCache {
   Future<Uint8List> _fetchWithRetry(
       ReaderBackend backend, String bookId, int pageIndex) async {
     try {
-      return await backend.fetchPage(bookId, pageIndex).timeout(pageTimeout);
+      return await _fetch(backend, bookId, pageIndex);
     } catch (_) {
-      return backend.fetchPage(bookId, pageIndex).timeout(pageTimeout);
+      return _fetch(backend, bookId, pageIndex);
     }
   }
+
+  Future<Uint8List> _fetch(ReaderBackend backend, String bookId, int page) async {
+    final bytes = await backend.fetchPage(bookId, page).timeout(pageTimeout);
+    if (notAnImage(bytes)) {
+      throw const FormatException('The server sent something that is not a page');
+    }
+    return bytes;
+  }
+
+  /// Drops the pages held in memory when the system runs short; they are
+  /// still on disk.
+  void releaseMemory() => _memory.clear();
 
   /// Local books are already on disk - copying their pages into this cache
   /// would just duplicate them (and a single omnibus can be gigabytes).
@@ -195,11 +218,11 @@ class PageCache {
       if (index < 0 || index >= totalPages) break;
       final key = _key(bookId, index);
       if (!_memory.containsKey(key) &&
-          !_box.containsKey(key) &&
+          !_sizes.containsKey(key) &&
           (downloadStore?.hasPage(bookId, index) ?? false) == false &&
           !_inFlight.contains(key)) {
         _inFlight.add(key);
-        backend.fetchPage(bookId, index).then((bytes) {
+        _fetch(backend, bookId, index).then((bytes) {
           _store(key, bytes);
           if (_persist(backend)) unawaited(_save(key, bytes));
         }).catchError((_) {}).whenComplete(() => _inFlight.remove(key));
@@ -226,9 +249,10 @@ class PageCache {
   Future<void> clearBook(String bookId) async {
     final prefix = '${bookId}_';
     _memory.removeWhere((k, _) => k.startsWith(prefix));
+    final box = await _pages;
     final diskKeys =
-        _box.keys.where((k) => (k as String).startsWith(prefix)).toList();
-    await _box.deleteAll(diskKeys);
+        box.keys.where((k) => (k as String).startsWith(prefix)).toList();
+    await box.deleteAll(diskKeys);
     await _sizes.deleteAll(diskKeys);
   }
 }

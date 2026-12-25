@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 import 'package:shaddai_reader/app/providers.dart';
 import 'package:shaddai_reader/core/downloads/download_manager.dart';
 import 'package:shaddai_reader/core/downloads/download_store.dart';

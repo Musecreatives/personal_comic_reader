@@ -104,11 +104,19 @@ class Screentone extends CustomPainter {
 /// Plays the logo once per launch over [child] (the design system "Logo motion"):
 /// three panels ink in, right first, each naming the app in its script, then
 /// close into one seal that presses 読 as "Shaddai Reader" lands. 2.4s, then
-/// fades away. With reduced motion it is skipped.
+/// fades away. With reduced motion the finished logo stands still while the app
+/// loads, and is gone as soon as it has.
 class LaunchSplash extends StatefulWidget {
-  const LaunchSplash({super.key, required this.child});
+  const LaunchSplash({super.key, required this.child, this.hold = false, this.note});
 
   final Widget child;
+
+  /// While the app is still loading: plays the logo and then stays on it.
+  /// The next [LaunchSplash], without this, carries on from there.
+  final bool hold;
+
+  /// A line at the bottom, for when loading takes unusually long.
+  final String? note;
 
   // The app subtree is rebuilt under a new key on every appearance change,
   // so progress lives here: a rebuilt splash resumes where the last one
@@ -120,6 +128,11 @@ class LaunchSplash extends StatefulWidget {
   @visibleForTesting
   static void reset() => _progress = 0;
 
+  /// Widget tests never report a drawn frame, so they stand in for it here;
+  /// otherwise the animation wouldn't play in them at all.
+  @visibleForTesting
+  static Future<void>? firstFrame;
+
   @override
   State<LaunchSplash> createState() => _LaunchSplashState();
 }
@@ -127,13 +140,30 @@ class LaunchSplash extends StatefulWidget {
 class _LaunchSplashState extends State<LaunchSplash> with SingleTickerProviderStateMixin {
   late final AnimationController _c =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 2700));
+  /// The logo is complete; the fade to the app begins here.
+  static const _landed = 2400 / 2700;
+
   bool _show = true;
   bool _started = false;
+  bool _fontsReady = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_show || _started) return;
+    if (widget.hold && Motion.reduced(context)) {
+      _started = true;
+      _c.value = _landed;
+      // Shown complete at once, so its fonts must be in first: on the web 読
+      // was a missing-character box until then.
+      _fontsReady = false;
+      GoogleFonts.pendingFonts([GoogleFonts.delaGothicOne(), GoogleFonts.zenKakuGothicNew(fontWeight: FontWeight.w900)])
+          .then<void>((_) {}, onError: (_) {})
+          .whenComplete(() {
+        if (mounted) setState(() => _fontsReady = true);
+      });
+      return;
+    }
     if (LaunchSplash._progress >= 1 || Motion.reduced(context)) {
       LaunchSplash._progress = 1;
       _show = false;
@@ -144,8 +174,12 @@ class _LaunchSplashState extends State<LaunchSplash> with SingleTickerProviderSt
     _c.addListener(() => LaunchSplash._progress = _c.value);
     // Start once the first frame is on screen: Android holds its own launch
     // screen until then, and the animation used to play out behind it.
-    WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) {
+    (LaunchSplash.firstFrame ?? WidgetsBinding.instance.waitUntilFirstFrameRasterized).then((_) {
       if (!mounted) return;
+      if (widget.hold) {
+        _c.animateTo(_landed);
+        return;
+      }
       _c.forward().whenComplete(() {
         if (mounted) setState(() => _show = false);
       });
@@ -176,15 +210,34 @@ class _LaunchSplashState extends State<LaunchSplash> with SingleTickerProviderSt
             // without one is drawn with the debug yellow underline.
             child: Material(
               color: AppColors.page,
-              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                _mark(),
-                const SizedBox(height: 30),
-                SizedBox(height: 46, child: _wordmark()),
-              ]),
+              child: !_fontsReady
+                  ? null
+                  : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      _mark(),
+                      const SizedBox(height: 30),
+                      SizedBox(height: 46, child: _wordmark()),
+                    ]),
             ),
           ),
         ),
       ),
+      if (widget.note case final note?)
+        Positioned(
+          left: 24,
+          right: 24,
+          bottom: 48,
+          child: SafeArea(
+            child: Material(
+              type: MaterialType.transparency,
+              child: Semantics(
+                liveRegion: true,
+                child: Text(note,
+                    textAlign: TextAlign.center,
+                    style: AppText.body(size: 14, color: AppColors.text60)),
+              ),
+            ),
+          ),
+        ),
     ]);
   }
 

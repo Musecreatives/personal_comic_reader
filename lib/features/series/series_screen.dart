@@ -1562,6 +1562,27 @@ class _ChapterRow extends StatelessWidget {
                 ),
               if (book.completed)
                 Icon(Icons.check, size: 16, color: AppColors.suwayomiText)
+              else if (task?.state == DownloadState.failed)
+                SizedBox.square(
+                  dimension: 44,
+                  child: IconButton(
+                    tooltip: 'Download failed. Try again',
+                    padding: EdgeInsets.zero,
+                    onPressed: onDownload,
+                    icon: Icon(
+                      Icons.refresh_rounded,
+                      size: 19,
+                      color: AppColors.dangerText,
+                    ),
+                  ),
+                )
+              else if (task?.state == DownloadState.paused)
+                Icon(
+                  Icons.pause_rounded,
+                  size: 16,
+                  color: AppColors.text45,
+                  semanticLabel: 'Download paused',
+                )
               else if (task != null && task!.state != DownloadState.done)
                 SizedBox(
                   width: 16,

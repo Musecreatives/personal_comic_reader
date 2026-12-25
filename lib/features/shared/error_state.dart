@@ -1,6 +1,11 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../app/design_tokens.dart';
+import '../../app/providers.dart';
+import '../../core/downloads/download_models.dart';
 import '../debug/report_sheet.dart';
 
 /// Consistent "something went wrong" state used across screens: a short,
@@ -18,9 +23,21 @@ class AppErrorState extends StatelessWidget {
   /// A short, human cause for [error], for anywhere an error is shown
   /// (notices, snackbars), with the raw text kept secondary.
   static String errorHeadline(Object error) {
+    if (error is DioException) {
+      final status = error.response?.statusCode ?? 0;
+      if (status == 404) return 'No longer on the server';
+      // 502-504, and Cloudflare's own 52x: the way there works, it doesn't.
+      if (status == 530 || status >= 502 && status <= 526) {
+        return "The server isn't running";
+      }
+      if (status == 0 && error.type == DioExceptionType.connectionError) {
+        return "Can't reach the server";
+      }
+    }
     final msg = error.toString().toLowerCase();
     if (msg.contains('socketexception') ||
         msg.contains('connection refused') ||
+        msg.contains('connection error') ||
         msg.contains('failed host lookup')) {
       return "Can't reach the server";
     }
@@ -33,7 +50,25 @@ class AppErrorState extends StatelessWidget {
     if (msg.contains('certificate') || msg.contains('handshake')) {
       return 'TLS certificate problem';
     }
+    // Saved errors (failed downloads) are only text by now.
+    if (msg.contains('status code of 404')) return 'No longer on the server';
+    if (msg.contains('not a page')) {
+      return "The server sent something that isn't a page";
+    }
     return 'Something went wrong';
+  }
+
+  /// Downloads don't need the server that just failed. False where the app's
+  /// stores aren't set up (startup, widget tests).
+  static bool _hasDownloads(BuildContext context) {
+    try {
+      return ProviderScope.containerOf(context, listen: false)
+          .read(downloadStoreProvider)
+          .listTasks()
+          .any((t) => t.state == DownloadState.done);
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -74,6 +109,13 @@ class AppErrorState extends StatelessWidget {
                 child: const Text('Retry'),
               ),
             ],
+            if (_hasDownloads(context))
+              TextButton(
+                onPressed: () => context.push('/settings/downloads'),
+                child: Text('Read your downloads',
+                    style: AppText.body(
+                        size: 14, weight: FontWeight.w600, color: AppColors.accentLink)),
+              ),
             TextButton(
               onPressed: () => showReportSheet(context, error: error),
               child: Text('Report this',

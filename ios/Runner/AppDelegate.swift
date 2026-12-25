@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 import workmanager_apple
 
 @main
@@ -11,6 +12,9 @@ import workmanager_apple
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Without a delegate iOS drops every notification that arrives while the
+    // app is open, which is when most checks run.
+    UNUserNotificationCenter.current().delegate = self
     // The new-chapter check (chapter_notification_scheduler.dart) runs in
     // its own engine, which needs the plugins too. Same identifier as
     // Info.plist's BGTaskSchedulerPermittedIdentifiers.

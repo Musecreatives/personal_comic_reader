@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 import 'package:shaddai_reader/core/backend/models.dart';
 import 'package:shaddai_reader/core/backend/reader_backend.dart';
 import 'package:shaddai_reader/core/reader/progress_sync.dart';

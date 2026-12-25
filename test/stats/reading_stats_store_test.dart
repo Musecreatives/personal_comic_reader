@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:hive_test/hive_test.dart';
+import 'package:hive_ce/hive.dart';
+import '../hive_test_box.dart';
 import 'package:shaddai_reader/core/stats/reading_stats_store.dart';
 
 void main() {

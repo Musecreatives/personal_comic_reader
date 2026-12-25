@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:hive_test/hive_test.dart';
+import '../hive_test_box.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shaddai_reader/app/providers.dart';
 import 'package:shaddai_reader/core/collections/collections_store.dart';

@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_test/hive_test.dart';
+import '../../hive_test_box.dart';
 import 'package:shaddai_reader/backends/local/local_backend.dart';
 import 'package:shaddai_reader/backends/local/local_importer.dart';
 import 'package:shaddai_reader/backends/local/local_library_store.dart';
